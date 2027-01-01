@@ -169,7 +169,7 @@ function facts(full) { // full: everything the PT review needs
   const t = today(), mon = monday(t), { ready, s, gym } = todayCall(), x = S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }, pl = m => { const p = planned(x, m); return p ? { km: p[0], long_run_km: p[1] || 'none' } : { km: x.goal }; };
   const race = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], rw = runWeeks();
   return { today: nice(t), call: { recovery: ready.level, because: ready.why, do_today: s.title, detail: s.text, max_km_today: s.km, gym_today: gym ? gym.title + (gym.light ? ', lighter than usual' : '') + (gym.date && gap(gym.date, t) > 28 ? ', first in over 4 weeks so start light' : '') : gymToday() ? 'already done' : 'no gym session' },
-    food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined,
+    food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined, steps: stepWeek().avg ? { so_far_today: stepWeek().now, daily_average: stepWeek().avg, target: stepGoal() } : undefined,
     last_7_nights: [...Array(7)].map((_, i) => add(t, -i)).filter(d => S.rec?.[d]).map(d => ({ date: d, sleep_score: S.rec[d].sleep, hours_slept: S.rec[d].hours, hrv: S.rec[d].hrv, resting_hr: S.rec[d].rhr })),
     this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), gym_goal_sessions_a_week: S.targets.find(x => x.id === 'gym')?.goal,
     gym_review: { sessions_last_4_weeks: pr.sessions, longest_recent_break_days: pr.longest_break_days, sets_a_week_by_muscle: pr.sets, lift_trends_last_5_weeks_vs_before: pr.trends.slice(0, full ? 8 : 4).map(t => `${t.name}: ${t.now} ${t.unit} now, ${t.before} before`), main_focus: pr.focus.map(f => f.join(': ')) }, routines: full ? (S.routines || []).slice(0, 6).map(r => r.name + ': ' + r.ex.map(x => `${x.n} x${x.sets.length}`).join(', ')) : undefined,
@@ -188,6 +188,17 @@ const protein = d => meals(d).reduce((a, m) => a + (m.p || 0), 0);
 const big = n => Math.round(n).toLocaleString();
 function burned() { const v = Object.keys(S.rec || {}).filter(d => d < today() && d >= add(today(), -14)).map(d => S.rec[d].cal).filter(c => c > 1200 && c < 8000); return v.length >= 3 ? Math.round(v.reduce((a, b) => a + b) / v.length / 50) * 50 : 0; }
 function weightAvg(d) { const v = [...Array(7)].map((_, i) => S.weight?.[add(d, -i)]).filter(Boolean); return v.length ? Math.round(v.reduce((a, b) => a + b) / v.length * 10) / 10 : 0; }
+/* ---- steps, from Garmin ---- */
+const stepGoal = () => S.stepGoal || 8000;
+function stepWeek() { // last 7 full days, so a half-finished today doesn't drag the average down
+  const days = [...Array(7)].map((_, i) => add(today(), i - 7)), v = days.map(d => S.rec?.[d]?.steps || 0), got = v.filter(Boolean);
+  return { days, v, avg: got.length ? Math.round(got.reduce((a, b) => a + b) / got.length / 100) * 100 : 0, now: S.rec?.[today()]?.steps || 0 };
+}
+function stepsCard() {
+  const w = stepWeek(); if (!w.avg && !w.now) return '';
+  const days = [...w.days.slice(1), today()], ok = w.avg >= stepGoal();
+  return `<div class="card"><div class="row"><div><h3>Steps</h3><p class="mute num">${big(w.now)} so far today${w.avg ? `. Averaging ${big(w.avg)} a day${ok ? ', on target' : ''}` : ''}</p></div><button data-a="steps">Edit</button></div>${bars(days, days.map(d => S.rec?.[d]?.steps || 0), stepGoal(), 'Steps', days.map(nice), 'steps')}</div>`;
+}
 let looking = false;
 function mealForm(m, info) { // m: a saved meal to edit, or a new estimate
   const d = m.date || today();
@@ -248,7 +259,7 @@ const views = {
       h += `<section class="hero ${gym ? 'two' : ''}">${art('run')}${warn}<h1>${s.title.startsWith('Long') ? 'Long run today' : 'Easy run today'}</h1><p class="huge num" style="font-size:calc(min(100vw,560px)*${size})">${n} km</p><p class="say">${esc(s.text)}</p></section>` + (gym ? gymCard(false) : '');
     } else if (tired && !ran) h += `<section class="hero night">${art('night')}${warn}<h1>Rest today</h1><p class="say low">${esc(s.text)}${lifted ? '' : ' Leave the gym for another day too.'}</p></section>`;
     else if (gym) h += gymCard(true) + (ran ? '<p class="mute" style="margin:0 8px 12px">Today\'s run is done.</p>' : '');
-    else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p></section>`;
+    else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p>${!ran && !lifted && stepWeek().now && stepWeek().now < stepGoal() ? `<p class="say num" style="margin-top:10px">${big(stepWeek().now)} steps so far. A walk would be good.</p>` : ''}</section>`;
     const k = eaten(t);
     return h + `<button class="eat" data-a="tab" data-id="food"><span class="num">${k ? `${big(k)} kcal so far` : 'What have you eaten?'}</span><b>${icon('plus')}</b></button>`;
   },
@@ -282,7 +293,7 @@ const views = {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), rw = x.id === 'run' ? runWeeks() : [0];
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}${pl?.[1] ? `. Long run ${fmt(pl[1])} km${longIn(mon) >= pl[1] ? ', done' : ''}` : ''}</p>${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div><button data-a="log" data-id="${x.id}" aria-label="Log ${esc(x.name)}">Log</button></div><div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div>`;
     }).join('');
-    h += `<h2>This week's challenge</h2><div class="card">`;
+    h += stepsCard() + `<h2>This week's challenge</h2><div class="card">`;
     if (ch.c.done) h += `<h3>${esc(ch.text[ch.c.done === 'full' ? 1 : 0])}</h3><p class="mute">Done. New one on Monday.</p><div class="btns"><button data-a="chal" data-v="">Undo</button></div>`;
     else if (ch.c.skip) h += `<h3>Skipped this week</h3><p class="mute">That's fine. New one on Monday.</p><div class="btns"><button data-a="chal" data-v="">Bring it back</button></div>`;
     else h += `<h3>${esc(ch.text[0])}</h3><p class="mute">Feeling bold? ${esc(ch.text[1])}.</p><div class="btns"><button class="main" data-a="chal" data-v="small">Did it</button><button data-a="chal" data-v="full">Did the bold one</button><button class="text" data-a="chal" data-v="swap">Swap</button><button class="text" data-a="chal" data-v="skip">Skip</button></div>`;
@@ -404,6 +415,7 @@ const acts = {
   again: b => { for (const d of Object.keys(S.food).sort().reverse()) { const m = S.food[d].find(x => x.n === b.dataset.n); if (m) { (S.food[today()] ??= []).push({ ...m, id: uid() }); commit(); toast('Added'); return; } } },
   photo: () => { const f = $('#file'); f.value = ''; f.accept = 'image/*'; f.onchange = async () => { if (!f.files[0]) return; let im; try { im = await shrink(f.files[0]); } catch { toast('Couldn\'t open that photo'); return; } estimate($('#ate')?.value.trim() || '', im); }; f.click(); },
   kcal: () => form('Daily calories', [{ n: 'k', label: 'Target, kcal' + (burned() ? `. You burn about ${big(burned())}` : ''), type: 'number', step: 1, min: 1800, max: 6000, v: S.kcal || '' }], o => { S.kcal = +o.k; commit(); }, S.kcal && (() => { delete S.kcal; commit(); })),
+  steps: () => form('Daily steps', [{ n: 's', label: 'Target, as a daily average', type: 'number', step: 100, min: 1000, max: 40000, v: stepGoal() }], o => { S.stepGoal = +o.s; commit(); }),
   weigh: () => form('Log weight', [{ n: 'kg', label: 'Weight, kg', type: 'number', min: 30, max: 250, v: '' }, { n: 'date', label: 'Date', type: 'date', v: today(), max: today() }], o => { (S.weight ??= {})[o.date] = +o.kg; commit(); toast('Logged'); }),
   sync: () => sync(true),
   gCode: async () => { try { await navigator.clipboard.writeText(G.code); toast('Sync code copied'); } catch { form('Your sync code', [{ n: 'c', label: 'Select and copy this', v: G.code }], () => {}); } },

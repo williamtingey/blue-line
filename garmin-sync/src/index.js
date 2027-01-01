@@ -45,11 +45,12 @@ async function recovery(env, to) {
     garmin(env, `/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`).then(o => listIn(o).forEach(x => { const { date, ...v } = sleepRow(x); put(date, v); })),
     garmin(env, `/sleep-service/sleep/dailySleep?date=${to}`).then(o => { const { date, ...v } = sleepRow(o); put(to, v); }),
     garmin(env, `/hrv-service/hrv/daily/${from}/${to}`).then(o => (o?.hrvSummaries || listIn(o)).forEach(h => put(h.calendarDate, { hrv: num(h.lastNightAvg), hrvLow: num(h.baseline?.balancedLow) }))),
+    garmin(env, `/usersummary-service/stats/steps/daily/${from}/${to}`).then(o => listIn(o).forEach(x => put(x.calendarDate || x.date, { steps: num(x.totalSteps, x.steps, x.values?.totalSteps) }))),
     garmin(env, `/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`).then(o => listIn(o).forEach(x => put(x.calendarDate || x.date, { rhr: deep(x, 'restingHeartRate') || deep(x, 'resting') || deep(x, 'restingValue'), cal: num(x.totalKilocalories, x.calories?.totalKilocalories, x.calories?.totalCalories, x.calories?.total, x.calories?.totalKcal, x.totalCalories) })))
   ];
   const done = await Promise.allSettled(jobs), bad = done.filter(x => x.status === 'rejected');
   if (bad.length === jobs.length) throw bad[0].reason;
-  return { days, missing: ['sleep history', 'last night', 'HRV', 'resting heart rate'].filter((_, i) => done[i].status === 'rejected') };
+  return { days, missing: ['sleep history', 'last night', 'HRV', 'steps', 'resting heart rate'].filter((_, i) => done[i].status === 'rejected') };
 }
 
 const MODELS = ['@cf/openai/gpt-oss-120b', '@cf/google/gemma-4-26b-a4b-it']; // both inside Cloudflare's free daily allowance
