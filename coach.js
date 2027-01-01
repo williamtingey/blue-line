@@ -27,10 +27,11 @@
     if (level === 'tired') return { title: 'Rest today', text: longDay ? (w.dow === 6 ? 'Skip the long run this week. Don\'t squeeze it in tired.' : 'Push the long run to tomorrow if you feel better.') : 'A walk or stretching is plenty. Run tomorrow if you feel better.', km: 0 };
     if (longDay) return level === 'ok' ? { title: `Long run, ${half(longLeft * 0.75)} km`, text: `Cut from ${longLeft} km because you're a bit flat. Go ${pace}.`, km: half(longLeft * 0.75) } : { title: `Long run, ${longLeft} km`, text: `Go ${pace}. Finish feeling like you could do more.`, km: longLeft };
     if (w.yesterday >= 8) return { title: 'Rest day', text: `You ran ${half(w.yesterday)} km yesterday. Let that settle.`, km: 0 };
-    const spare = left - longLeft, runsLeft = Math.ceil(Math.max(0, spare) / 8) + (longLeft ? 1 : 0);
+    const spare = left - longLeft, easyLeft = w.runs ? Math.min(Math.max(0, w.runs - (w.long ? 1 : 0) - w.easyDone), Math.max(1, Math.floor(spare / 3))) : Math.ceil(Math.max(0, spare) / 8), runsLeft = easyLeft + (longLeft ? 1 : 0); // w.runs: how many runs a week they want
+    if (w.runs && !easyLeft) return { title: 'No run today', text: longLeft ? 'Only the long run left this week.' : 'That\'s your runs for the week.', km: 0 };
     if (w.yesterday >= 3 && runsLeft < days) return { title: 'No run today', text: 'You ran yesterday, and there\'s room later in the week.', km: 0 };
     if (spare < 2) return { title: 'Rest day', text: 'Save your legs for the long run.', km: 0 };
-    const km = half(Math.min(level === 'ok' ? 5 : 10, spare < 6 ? spare : Math.max(3, spare / Math.min(2, Math.max(1, days - 1)))));
+    const km = half(Math.min(level === 'ok' ? 5 : 10, w.runs ? spare / easyLeft : spare < 6 ? spare : Math.max(3, spare / Math.min(2, Math.max(1, days - 1)))));
     return { title: `Easy run, ${km} km`, text: level === 'ok' ? `Keep it gentle, ${pace}.` : `Go ${pace}.`, km };
   }
   // Push, pull or legs, from an exercise name in Strong.
@@ -49,8 +50,9 @@
   // w: { day, dow, done, goal, doneToday, level, runKm, isLong, longLeft, yesterday, history: [{ date, group, ex }] newest first }
   function gym(w) {
     if (w.doneToday || w.level === 'tired' || w.isLong || w.done >= w.goal) return null;
-    const days = 7 - w.dow, left = w.goal - w.done;
-    if (w.runKm > 0 && left < days) return null; // keep it for a day without a run while there's room
+    if (w.dow === 6 && w.busy >= 6) return null; // trained every day since Monday, so one full day off
+    const left = w.goal - w.done, room = [1, 2, 3, 4, 5, 6].filter(i => i > w.dow && i !== w.longDow && i !== (w.longDow >= 5 ? 6 : w.longDow + 1)).length; // gym days still to come, leaving out the long run and the day after it
+    if (w.runKm > 0 && left <= room) return null; // keep it for a day without a run while there's room
     const last = {}; for (const h of w.history) if (h.group && !last[h.group]) last[h.group] = h.date;
     const longSoon = w.longLeft && w.dow >= 4, heavy = w.yesterday >= 10 || w.runKm >= 8;
     const next = Object.keys(last).filter(g => !(g === 'Legs' && (longSoon || heavy))).sort((a, b) => last[a] < last[b] ? -1 : 1)[0];
@@ -139,11 +141,13 @@
     const ready = readiness(x.rec, t), longDone = !!pl?.[1] && Math.max(0, ...x.runs.filter(inWk).map(l => l.v)) >= pl[1];
     const paces = x.runs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
     const race = pl?.[1] >= 42, move = race ? { to: 6 } : longDayFor(x.events, mon); // the marathon is on a Sunday
-    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
+    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, runs: x.runDays || 0, easyDone: new Set(x.runs.filter(l => inWk(l) && !(pl?.[1] && l.v >= pl[1])).map(l => l.date)).size, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
     if (race && /^Long/.test(s.title)) s.text = 'Race day. Start slower than feels right and enjoy it.';
     if (!race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
     if (s.km && away(x.events, t)) s.text += ' You\'re away, so it\'s optional.';
-    const g = x.gymGoal == null ? null : gym({ day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
+    const busy = new Set([...x.runs, ...x.gym].filter(inWk).map(l => l.date)).size;
+    const g = x.gymGoal == null || (race && dow(t) >= 2) ? null : gym({ busy, // no gym in the days before the marathon
+      longDow: pl?.[1] ? move.to : 5, day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
     s.pace = easyPace(paces); s.race = race && /^Long/.test(s.title);
     return { ready, s, gym: g };
   }

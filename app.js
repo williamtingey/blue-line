@@ -27,7 +27,7 @@ function seed() {
       { id: 'm6', name: '25 km long run', date: '2027-06-20', km: 25 },
       { id: 'm7', name: '30 km long run', date: '2027-08-01', km: 30 },
       { id: 'm8', name: 'Race day', date: '2027-08-29', km: 42.1 }] }],
-    targets: [{ id: 'run', name: 'Running', unit: 'km', goal: 12 }, { id: 'gym', name: 'Gym', unit: 'sessions', goal: 2 }],
+    targets: [{ id: 'run', name: 'Running', unit: 'km', goal: 12 }, { id: 'gym', name: 'Gym', unit: 'sessions', goal: 5 }], runDays: 3,
     habits: [{ id: 'move', name: 'Move for 20 minutes', freq: 5, days: {} }, { id: 'sleep', name: 'In bed on time', freq: 5, days: {} }],
     logs: [], workouts: [], challenges: {}, backup: null
   };
@@ -62,6 +62,8 @@ saveG();
 let S, tab = 'today', lift = '';
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start fresh below */ }
 if (!S || S.v !== 1) S = seed();
+const weekly = () => { if (!S.runDays) { S.runDays = 3; const g = S.targets.find(y => y.id === 'gym'); if (g) g.goal = 5; } }; // once, for data from before run days existed: 5 gym, 3 runs
+weekly();
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); clearTimeout(save.t); save.t = setTimeout(() => { keepMorning(); keepBackup(); }, 3000); } catch { toast('Could not save. Your phone storage may be full.'); }
 }
@@ -153,7 +155,7 @@ const runT = () => S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }
 const gymToday = () => S.workouts.some(w => w.date === today()) || S.logs.some(l => l.t === 'gym' && l.date === today());
 // What the coach rules need, from your data. Used for today's call, the weekly review and the morning message.
 const gymAll = () => [...S.workouts.map(w => ({ date: w.date, group: Coach.workoutGroup(w.ex), ex: w.ex })), ...S.logs.filter(l => l.t === 'gym').map(l => ({ date: l.date, group: l.g || null, n: l.v }))].sort((a, b) => a.date < b.date ? 1 : -1);
-const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll(), events: G.cal?.events });
+const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, runDays: S.runDays || 0, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll(), events: G.cal?.events });
 const todayCall = () => Coach.day(inputs());
 /* ---- calendar: read-only, refreshed when you open the app ---- */
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone, nowHM = () => new Date().toTimeString().slice(0, 5), calPath = x => `/calendar?day=${today()}&tz=${encodeURIComponent(zone())}${x || ''}`;
@@ -209,7 +211,7 @@ function replaceAll(text, after) {
   const d = $('#sheet'); if (d.open) d.close();
   d.innerHTML = `<h3>Replace everything in the app?</h3><p class="mute">The backup has ${o.logs.length} logs and ${o.workouts.length} workouts. What's in the app now will be lost.</p><div class="btns"><button class="main" id="yes">Replace</button><button id="no">Cancel</button></div>`;
   d.showModal(); $('#no').onclick = () => d.close();
-  $('#yes').onclick = () => { S = { ...seed(), ...o }; delete G.last; after?.(); saveG(); d.close(); commit(); toast('Backup restored'); };
+  $('#yes').onclick = () => { S = { ...seed(), ...o }; if (!o.runDays) { delete S.runDays; weekly(); } delete G.last; after?.(); saveG(); d.close(); commit(); toast('Backup restored'); };
 }
 async function cloudList() {
   try {
@@ -250,7 +252,7 @@ function planTop() {
   h += `<section class="card wkc"><div class="wkh"><button class="icon" data-a="wk" data-v="-1" aria-label="Week before" ${wkAt <= -8 ? 'disabled' : ''}>${icon('back')}</button><div><h3>${at >= 0 ? `Week ${at + 1} of ${ks.length}` : wkAt === 0 ? 'This week' : wkAt < 0 ? `${-wkAt} ${wkAt === -1 ? 'week' : 'weeks'} ago` : 'Coming up'}</h3><p class="mute num">${nice(mon).replace(/^\w+,? /, '')} to ${nice(add(mon, 6)).replace(/^\w+,? /, '')}</p></div><button class="icon" data-a="wk" data-v="1" aria-label="Week after" ${wkAt >= lastWk() ? 'disabled' : ''}>${icon('next')}</button></div>
     <p class="num wks">${wkAt <= 0 ? `${fmt(ran)} of ${fmt(goal)} km` : `${fmt(km)} km`}${x ? `, ${wkAt <= 0 ? `${weekTotal('gym', mon)} of ${x.goal}` : all.filter(r => r.d >= mon && r.d <= add(mon, 6) && r.gym).length} gym` : ''}</p>${wkAt <= 0 ? `<div class="bar ${ran >= goal ? 'ok' : ''}"><i style="width:${Math.min(100, ran / goal * 100)}%"></i></div>` : ''}
     <ul class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = add(mon, i), its = dayItems(by[d], d); return `<li class="${d === t ? 'now' : ''}"><div class="dd"><span>${'Mon Tue Wed Thu Fri Sat Sun'.split(' ')[i]}</span><b class="num">${D(d).getDate()}</b></div><div class="its">${its.map(q => q.open ? `<button class="it ${q.k}" data-a="sess" data-d="${d}" data-k="${q.open}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${icon('next')}</button>` : `<div class="it ${q.k} ${q.done ? 'done' : ''}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${q.done ? icon('ok') : ''}</div>`).join('')}${ev(d).slice(0, 3).map(e => `<p class="mute dev">${evTime(e, d)}: ${esc(e.t)}</p>`).join('')}</div></li>`; }).join('')}</ul>
-    <div class="btns">${wkAt ? '<button data-a="wk" data-v="0">Back to this week</button>' : ''}${S.plan?.[mon] ? `<button class="text" data-a="editWeek" data-id="${mon}">Change this week's distance</button>` : ''}</div></section>`;
+    <div class="btns"><button data-a="days">${S.runDays ? `${S.runDays} runs, ` : ''}${x ? `${x.goal} gym ` : ''}a week</button>${wkAt ? '<button data-a="wk" data-v="0">Back to this week</button>' : ''}${S.plan?.[mon] ? `<button class="text" data-a="editWeek" data-id="${mon}">Change this week's distance</button>` : ''}</div></section>`;
   if (ks.length > 3) { const w = 320 / ks.length, top = Math.max(...ks.map(k => S.plan[k][0]));
     h += `<section class="card"><h3>The whole plan</h3><p class="mute">Each bar is a week. Tap one to see it.</p><svg class="chart" viewBox="0 0 320 96" role="img" aria-label="Weekly distance from ${fmt(S.plan[ks[0]][0])} km to a peak of ${fmt(top)} km">${ks.map((k, i) => { const H = S.plan[k][0] / top * 74, L = (S.plan[k][1] || 0) / top * 74; return `<g opacity="${k < now ? .4 : 1}"><rect x="${i * w + 1}" y="${78 - H}" width="${w - 2}" height="${H}" rx="2" fill="var(${k === mon ? '--line' : '--rule'})"/>${L ? `<rect x="${i * w + 1}" y="${78 - L}" width="${w - 2}" height="${L}" rx="2" fill="var(${k === mon ? '--line' : '--mute'})" opacity=".55"/>` : ''}</g><rect class="hit" x="${i * w}" y="0" width="${w}" height="80" data-a="wkTo" data-d="${k}"/>`; }).join('')}<text x="0" y="93">${nice(ks[0]).replace(/^\w+,? /, '')}</text><text x="320" y="93" text-anchor="end">Race week</text></svg><p class="mute">Darker part: the long run. Biggest week: ${fmt(top)} km.</p></section>`; }
   else if (raceGoal()) h += `<section class="card"><h3>No marathon plan yet</h3><p class="mute">Build one from your recent runs to ${esc(raceGoal().name)}. It gets a bit longer most weeks, with easier weeks and a taper before the race.</p><div class="btns"><button class="main" data-a="build">Build my plan</button></div></section>`;
@@ -281,7 +283,7 @@ async function fill() { // once: fetch older nights so the review has more than 
   try { for (const i of [1, 2, 3]) S.rec = { ...(await call('/recovery?date=' + add(today(), -14 * i))).days, ...S.rec }; G.filled = 1; saveG(); save(); bg(); } catch { /* next sync tries again */ }
 }
 /* ---- morning message ---- */
-const snapshot = () => { const from = add(today(), -60), wk = monday(today()), x = inputs(); return { runGoal: x.runGoal, gymGoal: x.gymGoal, hidden: (S.hidden || []).slice(-200), weeks: Object.fromEntries(Object.entries(S.plan || {}).filter(([d]) => d >= wk).sort().slice(0, 40)), runs: x.runs.filter(l => l.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 80).map(l => ({ gid: l.gid, date: l.date, v: l.v, sec: l.sec })), gym: x.gym.slice(0, 40).map(g => ({ date: g.date, group: g.group, n: g.n })) }; };
+const snapshot = () => { const from = add(today(), -60), wk = monday(today()), x = inputs(); return { runGoal: x.runGoal, runDays: x.runDays, gymGoal: x.gymGoal, hidden: (S.hidden || []).slice(-200), weeks: Object.fromEntries(Object.entries(S.plan || {}).filter(([d]) => d >= wk).sort().slice(0, 40)), runs: x.runs.filter(l => l.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 80).map(l => ({ gid: l.gid, date: l.date, v: l.v, sec: l.sec })), gym: x.gym.slice(0, 40).map(g => ({ date: g.date, group: g.group, n: g.n })) }; };
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const phoneSub = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
 let sentPlan = '';
@@ -583,6 +585,8 @@ const acts = {
   ...gymActs,
   tab: b => { wkAt = 0; go(b.dataset.id); },
   wk: b => { const v = +b.dataset.v; wkAt = v ? wkAt + v : 0; render(); }, wkTo: b => { wkAt = gap(monday(today()), b.dataset.d) / 7; render(); $('.wkc')?.scrollIntoView({ block: 'start' }); },
+  days: () => { const g = S.targets.find(y => y.id === 'gym'); form('Your week', [{ n: 'g', label: 'Gym sessions', type: 'number', step: 1, min: 0, max: 7, v: g?.goal ?? 0 }, { n: 'r', label: 'Runs, including the long run', type: 'number', step: 1, min: 1, max: 6, v: S.runDays || 3 }], o => {
+    S.runDays = +o.r; if (+o.g) { if (g) g.goal = +o.g; else S.targets.push({ id: 'gym', name: 'Gym', unit: 'sessions', goal: +o.g }); } else S.targets = S.targets.filter(y => y.id !== 'gym'); commit(); toast('Your week is updated'); }); },
   sess: b => { const r = pick0[b.dataset.d]; if (r) sessSheet(r, b.dataset.k); },
   build: () => { const g = raceGoal(), now = monday(today()), wks = [1, 2, 3, 4].map(i => weekTotal('run', add(now, -7 * i))), rs = S.logs.filter(l => l.t === 'run' && l.date > add(today(), -42)).map(l => l.v);
     const p = Coach.makePlan({ from: gap(now, today()) > 2 ? add(now, 7) : now, race: g.date, km: /half/i.test(g.name) ? 21.1 : 42.2, week: Math.max(runT().goal, wks.reduce((a, b) => a + b) / 4), long: Math.max(6, ...rs) });
@@ -666,6 +670,7 @@ function pick(accept, fn) {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) acts[b.dataset.a](b); });
 document.addEventListener('submit', e => { const id = e.target.id; if (id !== 'askf' && id !== 'eatf') return; e.preventDefault(); const i = $(id === 'askf' ? '#ask' : '#ate'), q = i.value.trim(); if (!q) return; i.value = ''; id === 'askf' ? ask(q) : estimate(q); });
 document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
+document.addEventListener('gesturestart', e => e.preventDefault()); // no pinch zoom on iPhone
 let shown = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
 

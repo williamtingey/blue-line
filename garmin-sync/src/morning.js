@@ -16,7 +16,7 @@ export function nextSunday(now, tz, sent) { let d = local(now, tz).date; for (le
 function inputs(me, day, rec, runs, events) {
   const p = me.plan || {}, hide = new Set(p.hidden || []), fresh = (runs || []).filter(r => !hide.has(r.id)).map(r => ({ gid: r.id, date: r.date, v: r.km, sec: r.sec }));
   const extra = (p.runs || []).filter(l => !fresh.some(f => f.gid === l.gid || (f.date === l.date && Math.abs(f.v - l.v) <= Math.max(0.5, f.v * 0.1))));
-  return { day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events };
+  return { day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, runDays: p.runDays || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events };
 }
 export function composeWeek(me, day, rec, runs, events) { // Sunday evening
   const w = Coach.ahead(inputs(me, day, rec, runs, events)), n = d => new Date(d + 'T00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' }), seen = new Set(), on = [];
@@ -40,7 +40,7 @@ export function compose(me, day, rec, runs, events, time) {
 }
 const clean = p => { // keep only what the message needs
   const day = d => /^\d{4}-\d\d-\d\d$/.test(d), n = v => Math.max(0, Math.min(1000, Number(v) || 0)), list = (a, k) => (Array.isArray(a) ? a : []).slice(0, k);
-  return { runGoal: n(p?.runGoal), gymGoal: p?.gymGoal == null ? null : n(p.gymGoal), weeks: Object.fromEntries(Object.entries(p?.weeks || {}).filter(([d, v]) => day(d) && Array.isArray(v)).slice(0, 60).map(([d, v]) => [d, [n(v[0]), n(v[1])]])),
+  return { runGoal: n(p?.runGoal), runDays: Math.min(7, Math.round(n(p?.runDays))), gymGoal: p?.gymGoal == null ? null : n(p.gymGoal), weeks: Object.fromEntries(Object.entries(p?.weeks || {}).filter(([d, v]) => day(d) && Array.isArray(v)).slice(0, 60).map(([d, v]) => [d, [n(v[0]), n(v[1])]])),
     runs: list(p?.runs, 80).filter(r => day(r?.date)).map(r => ({ gid: r.gid ? String(r.gid).slice(0, 30) : undefined, date: r.date, v: n(r.v), sec: Number(r.sec) || 0 })), hidden: list(p?.hidden, 200).map(x => String(x).slice(0, 30)),
     gym: list(p?.gym, 60).filter(g => day(g?.date)).map(g => ({ date: g.date, group: ['Push', 'Pull', 'Legs'].includes(g.group) ? g.group : null, n: n(g.n) || 1 })) };
 };
