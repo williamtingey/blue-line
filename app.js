@@ -164,13 +164,16 @@ function todayCall() {
   const s = Coach.session(ready.level, { goal: goalFor(x, mon), done: weekTotal('run', mon), long: pl?.[1] || 0, longDone: !!pl?.[1] && longIn(mon) >= pl[1], dow: gap(mon, t), ranToday: km(t) > 0, yesterday: km(add(t, -1)), paces });
   return { ready, s, gym: gymCall(ready.level, s) };
 }
-function facts() {
+function facts(full) { // full: everything the PT review needs
+  const pr = ptFacts();
   const t = today(), mon = monday(t), { ready, s, gym } = todayCall(), x = S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }, pl = m => { const p = planned(x, m); return p ? { km: p[0], long_run_km: p[1] || 'none' } : { km: x.goal }; };
   const race = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], rw = runWeeks();
   return { today: nice(t), call: { recovery: ready.level, because: ready.why, do_today: s.title, detail: s.text, max_km_today: s.km, gym_today: gym ? gym.title + (gym.light ? ', lighter than usual' : '') + (gym.date && gap(gym.date, t) > 28 ? ', first in over 4 weeks so start light' : '') : gymToday() ? 'already done' : 'no gym session' },
     food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined,
     last_7_nights: [...Array(7)].map((_, i) => add(t, -i)).filter(d => S.rec?.[d]).map(d => ({ date: d, sleep_score: S.rec[d].sleep, hours_slept: S.rec[d].hours, hrv: S.rec[d].hrv, resting_hr: S.rec[d].rhr })),
-    this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), last_gym_sessions: byNewest().slice(0, 3).map(w => ({ date: w.date, name: titleOf(w), sets: fullOf(w).slice(0, 7).map(([n, s]) => n + ': ' + working(s).slice(0, 5).map(x => setText(n, x)).join('; ')) })), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
+    this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), gym_goal_sessions_a_week: S.targets.find(x => x.id === 'gym')?.goal,
+    gym_review: { sessions_last_4_weeks: pr.sessions, longest_recent_break_days: pr.longest_break_days, sets_a_week_by_muscle: pr.sets, lift_trends_last_5_weeks_vs_before: pr.trends.slice(0, full ? 8 : 4).map(t => `${t.name}: ${t.now} ${t.unit} now, ${t.before} before`), main_focus: pr.focus.map(f => f.join(': ')) }, routines: full ? (S.routines || []).slice(0, 6).map(r => r.name + ': ' + r.ex.map(x => `${x.n} x${x.sets.length}`).join(', ')) : undefined,
+    last_gym_sessions: byNewest().slice(0, full ? 5 : 3).map(w => ({ date: w.date, name: titleOf(w), sets: fullOf(w).slice(0, 7).map(([n, s]) => n + ': ' + working(s).slice(0, 5).map(x => setText(n, x)).join('; ')) })), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
     recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), goal: race && { name: race.name, days_away: gap(t, race.date) } };
 }
 async function note() { // one AI update per day, refreshed when a new run or last night's sleep arrives
@@ -268,7 +271,7 @@ const views = {
     return `<h1>Coach</h1><section class="card"><h3>${{ good: 'You look recovered', ok: 'You look a little tired', tired: 'You look tired', unknown: 'No sleep data for last night yet' }[ready.level]}</h3>
       ${st.length ? `<dl class="stats num">${st.map(x => `<div><dt>${x[0]}</dt><dd>${x[1]}</dd></div>`).join('')}</dl>` : ''}${S.note?.date === today() ? `<p style="margin-top:16px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(S.note.text)}</p>` : G.ai ? `<p class="mute" style="margin-top:12px">${esc(G.ai)}</p>` : ''}</section>
       <div aria-live="polite">${chat.map(c => `<p class="msg you">${esc(c.q)}</p><p class="msg it">${c.a ? esc(c.a) : c.err ? `<span style="color:var(--bad)">${esc(c.err)}</span>` : 'Thinking'}</p>`).join('')}</div>
-      ${chat.length ? '' : `<div class="chips" style="margin:0 0 14px">${['What should I do tomorrow?', 'Am I running enough?', 'What should I eat tonight?'].map(q => `<button data-a="askq" data-q="${q}">${q}</button>`).join('')}</div>`}
+      ${chat.length ? '' : `<div class="chips" style="margin:0 0 14px">${['What should I focus on at the gym?', 'Am I running enough?', 'What should I eat tonight?'].map(q => `<button data-a="askq" data-q="${q}">${q}</button>`).join('')}</div>`}
       <form class="add" id="askf"><input id="ask" maxlength="500" placeholder="Ask your coach" aria-label="Ask your coach" autocomplete="off" enterkeyhint="send"><button class="main" aria-label="Send" ${thinking ? 'disabled' : ''}>${icon('up')}</button></form>`;
   },
   plan() {

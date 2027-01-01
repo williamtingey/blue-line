@@ -82,3 +82,7 @@ input.title{width:100%;border:0;background:none;font:700 2rem/1.15 var(--head);l
 .seg{display:flex;gap:4px;background:var(--card);border-radius:25px;padding:4px;margin:0 0 16px}.seg button{flex:1;border:0;border-radius:21px;min-height:44px;color:var(--mute)}.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 #dock .go{align-items:center;min-height:50px;font-size:1.08rem}.sh span{white-space:nowrap}.sr.done+.sr.done{margin-top:3px}
 @media(max-width:365px){.sh,.sr{grid-template-columns:34px minmax(0,1fr) 58px 48px 44px;gap:4px}.sr .sn{width:34px}.tick{width:44px}.pr{margin-left:38px}.lift{padding:14px 10px}.sr .mute{font-size:.88rem}}
+/* PT */
+.focus{display:flex;gap:14px;padding:10px 0}.focus>b{flex:none;width:34px;height:34px;border-radius:50%;background:#ffc93c;color:#17172b;display:grid;place-items:center;font-family:var(--head)}.focus>div{min-width:0}
+details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:600}.mus{display:grid;grid-template-columns:minmax(0,1.1fr) 1fr 34px;gap:10px;align-items:center;padding:5px 0}.mus i{height:10px;border-radius:5px;background:var(--rule);overflow:hidden}.mus u{display:block;height:100%;background:var(--line);border-radius:5px}.mus span:last-child{text-align:right;font-weight:600}
+.note{margin-top:16px;padding-top:14px;border-top:1px solid var(--rule)}

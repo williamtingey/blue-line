@@ -57,6 +57,40 @@
     const prev = w.history.find(h => h.group === next && h.ex && Object.keys(h.ex).length);
     return { title: next === 'Legs' ? 'Leg day' : next + ' day', group: next, date: prev?.date, light: w.level === 'ok', lifts: prev ? Object.entries(prev.ex).filter(([n]) => group(n)).slice(0, 5).map(([n, s]) => ({ name: n, best: /assisted/i.test(n) ? `${s[1]} reps, ${s[0]} kg help` : s[0] ? `${s[0]} kg x ${s[1]}` : `${s[1]} reps` })) : [] };
   }
-  root.Coach = { readiness, session, clock, group, workoutGroup, gym };
+  // Main muscle an exercise trains. First match wins, so the specific ones come first.
+  const MUSCLE = [[/rotation/, null], [/crunch|twist|dead bug|plank|ab wheel|(leg|knee) raise|sit up/, 'Core'], [/calf/, 'Calves'], [/leg curl|romanian|deadlift|hip thrust|glute|hamstring|good morning|back extension/, 'Hamstrings and glutes'], [/squat|leg press|leg extension|lunge|step up|quad/, 'Quads'],
+    [/rear|reverse fly|face pull|lateral raise|front raise|overhead press|shoulder|arnold|push press|upright row/, 'Shoulders'], [/tricep|skullcrusher|close grip \(barbell|pushdown/, 'Triceps'], [/curl|^21s$/, 'Biceps'], [/\brows?\b|pull ?up|pulldown|pullover|\bchin\b|muscle up|shrug|\blat\b/, 'Back'], [/bench|chest|fly|pec|\bdip\b|push up/, 'Chest']];
+  const muscle = n => { n = n.toLowerCase(); for (const [re, m] of MUSCLE) if (re.test(n)) return m; return null; };
+  const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings and glutes', 'Calves', 'Core'];
+  // ws: [{ date, full: [[name, [[kg, reps, type?]]]] }]. ago(date) = days before today. Looks at the last 4 weeks.
+  function review(ws, ago, marathon) {
+    const sets = Object.fromEntries(MUSCLES.map(m => [m, 0])), lastLegs = Math.min(Infinity, ...ws.filter(w => w.full.some(([n]) => /Quads|Hamstrings/.test(muscle(n)))).map(w => ago(w.date)));
+    const recent = ws.filter(w => ago(w.date) < 28), lifts = {};
+    for (const w of ws) for (const [n, ss] of w.full) {
+      const work = ss.filter(s => s[2] !== 'W'); if (!work.length) continue;
+      if (ago(w.date) < 28 && muscle(n)) sets[muscle(n)] += work.length;
+      if (ago(w.date) < 140) (lifts[n] ??= []).push({ d: ago(w.date), e: Math.max(...work.map(s => s[1] === 1 ? s[0] : s[0] * (1 + s[1] / 30))), r: Math.max(...work.map(s => s[1])), k: Math.max(...work.map(s => s[0])) });
+    }
+    for (const m of MUSCLES) sets[m] = Math.round(sets[m] / 4 * 10) / 10; // a week
+    const trends = [];
+    for (const [n, h] of Object.entries(lifts)) {
+      if (/assisted/i.test(n)) continue;
+      const now = h.filter(x => x.d < 35), then = h.filter(x => x.d >= 35); if (now.length < 2 || then.length < 3) continue;
+      const body = h.every(x => !x.k), f = body ? 'r' : 'e', a = Math.max(...now.map(x => x[f])), b = Math.max(...then.map(x => x[f]));
+      trends.push({ name: n, now: Math.round(a * 10) / 10, before: Math.round(b * 10) / 10, unit: body ? 'reps' : 'kg', pct: Math.round((a / b - 1) * 100), times: now.length });
+    }
+    trends.sort((a, b) => b.times - a.times);
+    const focus = [], weeks = new Set(recent.map(w => Math.floor(ago(w.date) / 7))).size;
+    if (recent.length && weeks < 4) focus.push(['Turn up every week', `You lifted in ${weeks} of the last 4 weeks. Regular sessions come before anything else here.`]);
+    if (lastLegs > 10 && ws.length) focus.push(['Train legs', `${lastLegs === Infinity ? 'There\'s no leg session in your history.' : `Your last leg work was ${lastLegs} days ago.`}${marathon ? ' Strong legs help you handle long runs, and one session a week is enough.' : ''}`]);
+    const light = MUSCLES.filter(m => sets[m] < 5 && !(lastLegs > 10 && /Quads|Hamstrings|Calves/.test(m))).sort((a, b) => sets[a] - sets[b]).slice(0, 2);
+    if (recent.length && light.length) focus.push([light.map((m, i) => i ? m.toLowerCase() : m).join(' and ') + ' could use more', light.map(m => sets[m] ? `${m}: about ${sets[m]} sets a week` : `${m}: none in the last 4 weeks`).join('. ') + '. Around 5 to 10 is a good range alongside running.']);
+    const down = trends.filter(t => t.pct <= -5).slice(0, 2), flat = trends.filter(t => t.pct > -5 && t.pct < 1).slice(0, 2), up = trends.filter(t => t.pct >= 1).slice(0, 2), say = t => `${t.name}: best ${t.unit === 'kg' ? 'estimated 1-rep max ' : ''}${t.now} ${t.unit}, was ${t.before}`;
+    const days = [...new Set(ws.map(w => ago(w.date)))].sort((a, b) => a - b), off = Math.max(0, ...days.slice(1).map((d, i) => days[i] <= 60 ? d - days[i] : 0));
+    if (down.length) focus.push(['Build these back up', down.map(say).join('. ') + `. ${off >= 14 ? `That's normal after ${Math.round(off / 7)} weeks off, and it comes back faster than it took to build. ` : ''}Add a rep or a little weight each session.`]);
+    else if (flat.length) focus.push(['These have stalled', flat.map(say).join('. ') + '. Try one extra rep per set before adding weight.']);
+    return { sessions: recent.length, longest_break_days: off, sets, trends: trends.slice(0, 8), up: up.map(say), focus: focus.slice(0, 3) };
+  }
+  root.Coach = { muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);

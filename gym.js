@@ -82,9 +82,28 @@ function gymView() {
   let h = `<h1>Gym</h1>`;
   if (g) h += `<section class="gym"><p style="font-weight:600">${done ? 'Next time' : ready.level === 'tired' ? 'You look tired, so this can wait' : 'Up next'}</p><h2>${dayName(g)}</h2><p style="margin:8px 0 18px;font-weight:500">${Object.keys(lastOf(g).ex).slice(0, 4).map(esc).join(', ')}</p><button data-a="startGroup" data-g="${g}">Start ${dayName(g).toLowerCase()}</button></section>`;
   h += `<div class="btns" style="margin:0 0 6px"><button class="main" data-a="startEmpty">Start empty workout</button></div>`;
-  h += `<h2>Routines</h2>` + (S.routines || []).map(r => `<div class="card"><div class="row"><div><h3>${esc(r.name)}</h3><p class="mute">${esc(r.ex.map(x => x.n).join(', ')) || 'No exercises yet'}</p></div><button data-a="startRoutine" data-id="${r.id}">Start</button></div><button class="text" data-a="editRoutine" data-id="${r.id}">Edit</button></div>`).join('') + `<button data-a="newRoutine">New routine</button>`;
+  h += ptCard() + `<h2>Routines</h2>` + (S.routines || []).map(r => `<div class="card"><div class="row"><div><h3>${esc(r.name)}</h3><p class="mute">${esc(r.ex.map(x => x.n).join(', ')) || 'No exercises yet'}</p></div><button data-a="startRoutine" data-id="${r.id}">Start</button></div><button class="text" data-a="editRoutine" data-id="${r.id}">Edit</button></div>`).join('') + `<button data-a="newRoutine">New routine</button>`;
   h += `<h2>History</h2>` + (hist.length ? `<section class="card">${hist.slice(0, shownHist).map(w => `<button class="past item" data-a="past" data-k="${esc(w.key)}"><span><b>${esc(titleOf(w))}</b><br><span class="mute num">${nice(w.date)} ${w.date.slice(0, 4)}${w.dur ? ', ' + hhmm(w.dur) : ''}</span></span><span class="mute">${fullOf(w).length} exercises</span></button>`).join('')}${hist.length > shownHist ? `<button class="text" data-a="moreHist">Show more</button>` : ''}</section>` : `<p class="mute">Your workouts will show here. You can import your Strong history in Settings.</p>`);
   return h;
+}
+/* ---- the PT: facts from your sets, then the AI's take on them ---- */
+let reviewing = false;
+const ptFacts = () => Coach.review(S.workouts.map(w => ({ date: w.date, full: fullOf(w) })), d => gap(d, today()), S.goals.some(g => /marathon|run/i.test(g.name) && g.date >= today()));
+function ptCard() {
+  if (S.workouts.length < 3) return '';
+  const r = ptFacts(), top = Math.max(10, ...Object.values(r.sets)), part = S.workouts.some(w => !w.full && gap(w.date, today()) < 140), fresh = S.pt && gap(S.pt.date, today()) < 14;
+  return `<h2>Your focus</h2><section class="card">${part ? '<p class="tip" style="margin-bottom:14px">Import your Strong file again in Settings. Without every set, these counts are too low.</p>' : ''}
+    ${r.focus.length ? r.focus.map(([t, d], i) => `<div class="focus"><b>${i + 1}</b><div><h3>${esc(t)}</h3><p class="mute num">${esc(d)}</p></div></div>`).join('') : '<p>Nothing stands out. Keep doing what you\'re doing.</p>'}
+    ${r.up.length ? `<p class="num" style="margin-top:14px"><b>Going up:</b> ${esc(r.up.join('. '))}</p>` : ''}
+    <details><summary>Sets a week by muscle</summary><p class="mute" style="margin-bottom:8px">Average over the last 4 weeks, warm-ups left out.</p>${Object.entries(r.sets).map(([m, n]) => `<div class="mus num"><span>${m}</span><i><u style="width:${n / top * 100}%"></u></i><span>${fmt(n)}</span></div>`).join('')}</details>
+    ${fresh ? `<div class="note"><p class="mute">Coach, ${nice(S.pt.date)}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(S.pt.text)}</p></div>` : ''}
+    ${G.url ? `<div class="btns"><button class="main" data-a="pt" ${reviewing ? 'disabled' : ''}>${reviewing ? 'Looking at your training' : fresh ? 'Review again' : 'Get a review'}</button><button data-a="ptAsk">Ask a question</button></div>` : ''}</section>`;
+}
+async function ptReview() {
+  if (reviewing) return; reviewing = true; render();
+  try { S.pt = { date: today(), text: (await call('/coach', { facts: facts(true), question: 'Act as my personal trainer and review my gym training from gym_review, my routines and recent sessions. In under 130 words: what is going well, the one or two things to focus on over the next two weeks, and exactly what to change, naming exercises I already do with sets and reps. Fit it around my running. Plans for later weeks are fine, but today\'s call still stands.' })).text }; save(); }
+  catch (e) { toast(e instanceof TypeError ? 'Couldn\'t reach the coach. Check your connection.' : e.message); }
+  reviewing = false; bg();
 }
 let shownHist = 8;
 const titleOf = w => w.name && !/^(early morning|morning|midday|afternoon|evening|night|late night) workout$/i.test(w.name.trim()) ? w.name : Coach.workoutGroup(w.ex) ? dayName(Coach.workoutGroup(w.ex)) : w.name || 'Workout';
@@ -195,6 +214,7 @@ const gymActs = {
   editRoutine: b => { const r = S.routines.find(x => x.id === b.dataset.id); begin(r.name, fromRoutine(r), { mode: 'routine', id: r.id }); },
   moreHist: () => { shownHist += 20; render(); },
   past: b => showPast(S.workouts.find(w => w.key === b.dataset.k)),
+  pt: ptReview, ptAsk: () => { tab = 'coach'; render(); scrollTo(0, 0); $('#ask')?.focus(); },
   finish, exHist: b => exHistory(exAt(b).n),
   addSet: b => { const x = exAt(b), l = x.sets[x.sets.length - 1]; x.sets.push(newSet(l?.t === 'W' ? 'W' : '')); commit(); },
   addEx: () => pickExercise('Add exercise', n => { A().ex.push(newEx(n)); commit(); scrollTo({ top: document.body.scrollHeight }); }),
