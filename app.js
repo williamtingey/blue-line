@@ -74,6 +74,17 @@ function weekTotal(id, mon) {
   if (id === 'gym') n += S.workouts.filter(inWk).length;
   return n;
 }
+// Optional week-by-week running plan, kept in your data: { 'Monday date': [km for the week, long run km] }
+const planned = (x, mon) => x.id === 'run' && S.plan?.[mon] || null;
+const goalFor = (x, mon) => planned(x, mon)?.[0] || x.goal;
+const longIn = mon => Math.max(0, ...S.logs.filter(l => l.t === 'run' && l.date >= mon && l.date < add(mon, 7)).map(l => l.v));
+function runWeeks() { // [weeks in a row now, best ever]
+  const wk = new Set(S.logs.filter(l => l.t === 'run').map(l => monday(l.date))), now = monday(today());
+  let best = 0, cur = 0, w = wk.has(now) ? now : add(now, -7);
+  while (wk.has(w)) { cur++; w = add(w, -7); }
+  for (const m of wk) if (!wk.has(add(m, -7))) { let n = 0, d = m; while (wk.has(d)) { n++; d = add(d, 7); } best = Math.max(best, n); }
+  return [cur, best];
+}
 const habitWeek = (h, mon) => [0, 1, 2, 3, 4, 5, 6].filter(i => h.days[add(mon, i)]).length;
 function streak(h) {
   let n = 0;
@@ -141,10 +152,10 @@ const views = {
         ${m ? `<p class="mute">Next: ${esc(m.name)}, by ${nice(m.date)}</p>` : ''}</section>`;
     }
     h += `<h2>This week</h2>` + (S.targets.map(x => {
-      const v = weekTotal(x.id, mon), ok = v >= x.goal;
-      return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(x.goal)} ${esc(x.unit)}${ok ? ', done' : ''}</p></div>
+      const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), lr = pl?.[1] && longIn(mon) >= pl[1], rw = x.id === 'run' ? runWeeks() : [0];
+      return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}</p>${pl?.[1] ? `<p class="mute num">Long run: ${fmt(pl[1])} km${lr ? ', done' : ''}</p>` : ''}${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div>
         <button class="main" data-a="log" data-id="${x.id}" aria-label="Log ${esc(x.name)}">Log</button></div>
-        <div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / x.goal * 100)}%"></i></div></div>`;
+        <div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div>`;
     }).join('') || `<p class="mute">Add a weekly target in Goals.</p>`);
     h += `<h2>Habits</h2>` + (S.habits.map(x => {
       const [n, u] = streak(x);
@@ -163,13 +174,18 @@ const views = {
     let h = `<h1>Goals</h1>` + S.goals.map(g => `<section class="card"><div class="row"><div><h3>${esc(g.name)}</h3><p class="mute num">${nice(g.date)}, ${g.ms.filter(m => m.done).length} of ${g.ms.length} milestones</p></div><button data-a="editGoal" data-id="${g.id}">Edit</button></div>
       <ul class="ms">${[...g.ms].sort((a, b) => a.date < b.date ? -1 : 1).map(m => `<li class="row"><label><input type="checkbox" data-a="ms" data-g="${g.id}" data-id="${m.id}" ${m.done ? 'checked' : ''}><span><span class="${m.done ? 'ok' : ''}">${esc(m.name)}</span><br><span class="mute">${m.done ? 'Done ' + nice(m.done) : (m.date < today() ? 'Was due ' : 'By ') + nice(m.date)}</span></span></label><button class="text" data-a="editMs" data-g="${g.id}" data-id="${m.id}" aria-label="Edit ${esc(m.name)}">Edit</button></li>`).join('')}</ul>
       <button class="text" data-a="editMs" data-g="${g.id}">Add milestone</button></section>`).join('') + `<button data-a="editGoal">Add long-term goal</button>`;
-    h += `<h2>Weekly targets</h2>` + S.targets.map(x => `<div class="card row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(x.goal)} ${esc(x.unit)} a week</p></div><button data-a="editTarget" data-id="${x.id}">Edit</button></div>`).join('') + `<button data-a="editTarget">Add weekly target</button>`;
+    h += `<h2>Weekly targets</h2>` + S.targets.map(x => `<div class="card row"><div><h3>${esc(x.name)}</h3><p class="mute num">${x.id === 'run' && S.plan ? 'Set by your plan, then ' : ''}${fmt(x.goal)} ${esc(x.unit)} a week</p></div><button data-a="editTarget" data-id="${x.id}">Edit</button></div>`).join('') + `<button data-a="editTarget">Add weekly target</button>`;
+    if (S.plan) {
+      const now = monday(today()), ws = Object.keys(S.plan).filter(w => w >= now).sort();
+      const li = w => `<li class="row" style="padding:8px 0"><div><span class="num">${fmt(S.plan[w][0])} km${S.plan[w][1] ? `, long run ${fmt(S.plan[w][1])} km` : ''}</span><br><span class="mute">${w === now ? 'This week' : 'Week of ' + nice(w).replace(/^\w+,? /, '')}</span></div><button class="text" data-a="editWeek" data-id="${w}" aria-label="Edit week of ${nice(w)}">Edit</button></li>`;
+      h += `<h2>Running plan</h2><div class="card"><ul class="ms" style="margin:0">${ws.slice(0, 4).map(li).join('')}</ul>${ws.length > 4 ? `<details><summary style="padding:12px 0;cursor:pointer;color:var(--line)">See the other ${ws.length - 4} weeks</summary><ul class="ms" style="margin:0">${ws.slice(4).map(li).join('')}</ul></details>` : ''}</div>`;
+    }
     return h + `<h2>Habits</h2>` + S.habits.map(x => `<div class="card row"><div><h3>${esc(x.name)}</h3><p class="mute num">${x.freq === 7 ? 'Every day' : x.freq + ' days a week'}</p></div><button data-a="editHabit" data-id="${x.id}">Edit</button></div>`).join('') + `<button data-a="editHabit">Add habit</button>`;
   },
   progress() {
     const wk = [...Array(12)].map((_, i) => add(monday(today()), (i - 11) * 7));
     let h = `<h1>Progress</h1><p class="mute">Last 12 weeks</p>`;
-    h += S.targets.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">${esc(x.unit)} a week. The dashed line is your target.${longest(x)}</p>${bars(wk, wk.map(w => weekTotal(x.id, w)), x.goal, x.name)}</div>`).join('');
+    h += S.targets.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">${esc(x.unit)} a week. The dashed line is your target.${longest(x)}</p>${bars(wk, wk.map(w => weekTotal(x.id, w)), wk.map(w => goalFor(x, w)), x.name)}</div>${x.id === 'run' ? `<div class="card"><h3>Longest run each week</h3><p class="mute">km</p>${bars(wk, wk.map(longIn), null, 'Longest run')}</div>` : ''}`).join('');
     h += S.habits.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">Days a week</p>${bars(wk, wk.map(w => habitWeek(x, w)), x.freq, x.name)}</div>`).join('');
     const cd = Object.values(S.challenges).filter(c => c.done);
     h += `<div class="card"><h3>Challenges</h3><p class="mute num">${cd.length} done, ${cd.filter(c => c.done === 'full').length} of them bold</p></div>`;
@@ -211,12 +227,13 @@ function track(g) {
   const s = S.start < g.date ? S.start : add(g.date, -1), span = Math.max(1, gap(s, g.date)), pos = d => Math.max(0, Math.min(100, gap(s, d) / span * 100));
   return `<div class="track" role="img" aria-label="${g.ms.filter(m => m.done).length} of ${g.ms.length} milestones done"><i style="width:${pos(today())}%"></i>${g.ms.map(m => `<b class="${m.done ? 'ok' : ''}" style="left:${pos(m.date)}%"></b>`).join('')}</div>`;
 }
-function bars(wk, v, goal, name) {
-  const top = Math.max(goal, ...v, 1) * 1.15, H = 110, y = n => H - n / top * H, w = 300 / 12;
+function bars(wk, v, goal, name) { // goal: one number, one per week, or null for none
+  const gs = goal == null ? null : Array.isArray(goal) ? goal : wk.map(() => goal);
+  const top = Math.max(...(gs || []), ...v, 1) * 1.15, H = 110, y = n => H - n / top * H, w = 300 / 12, last = gs ? gs[11] : Math.max(...v);
   return `<svg viewBox="0 0 334 132" role="img" aria-label="${esc(name)}, last 12 weeks: ${v.map(fmt).join(', ')}">
-    ${v.map((n, i) => n ? `<rect x="${i * w + 3}" y="${y(n)}" width="${w - 6}" height="${H - y(n)}" rx="3" fill="var(${n >= goal ? '--done' : '--line'})"/>` : '').join('')}
-    <line x1="0" x2="300" y1="${H}" y2="${H}" stroke="var(--rule)"/><line x1="0" x2="300" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--mute)" stroke-dasharray="4 4"/>
-    <text x="305" y="${y(goal) + 4}">${fmt(goal)}</text><text x="0" y="128">${nice(wk[0]).replace(/^\w+,? /, '')}</text><text x="300" y="128" text-anchor="end">This week</text></svg>`;
+    ${v.map((n, i) => n ? `<rect x="${i * w + 3}" y="${y(n)}" width="${w - 6}" height="${H - y(n)}" rx="3" fill="var(${gs && n >= gs[i] ? '--done' : '--line'})"/>` : '').join('')}
+    <line x1="0" x2="300" y1="${H}" y2="${H}" stroke="var(--rule)"/>${gs ? `<path d="M${gs.map((g, i) => `${i * w},${y(g)} L${(i + 1) * w},${y(g)}`).join(' L')}" fill="none" stroke="var(--mute)" stroke-dasharray="4 4"/>` : ''}
+    ${last ? `<text x="305" y="${y(last) + 4}">${fmt(last)}</text>` : ''}<text x="0" y="128">${nice(wk[0]).replace(/^\w+,? /, '')}</text><text x="300" y="128" text-anchor="end">This week</text></svg>`;
 }
 function line(p, unit) {
   const ys = p.map(q => q[1]), lo = Math.min(...ys), hi = Math.max(...ys), r = hi - lo || 1, a = p[0][0], sp = gap(a, p[p.length - 1][0]) || 1;
@@ -271,6 +288,8 @@ const acts = {
   editTarget: b => { const t = S.targets.find(x => x.id === b.dataset.id);
     form(t ? 'Edit weekly target' : 'New weekly target', [{ n: 'name', label: 'Name', v: t?.name }, { n: 'goal', label: 'Amount a week', type: 'number', v: t?.goal }, { n: 'unit', label: 'Unit', v: t?.unit }],
       o => { o.goal = +o.goal; t ? Object.assign(t, o) : S.targets.push({ id: uid(), ...o }); commit(); }, t && (() => { drop(S.targets, t); S.logs = S.logs.filter(l => l.t !== t.id); commit(); })); },
+  editWeek: b => { const w = b.dataset.id, c = S.plan[w];
+    form('Week of ' + nice(w), [{ n: 'km', label: 'Total km', type: 'number', v: c[0] }, { n: 'long', label: 'Long run km (optional)', type: 'number', opt: 1, v: c[1] || '' }], o => { S.plan[w] = [+o.km, +o.long || 0]; commit(); }); },
   editHabit: b => { const h = S.habits.find(x => x.id === b.dataset.id);
     form(h ? 'Edit habit' : 'New habit', [{ n: 'name', label: 'Habit', v: h?.name }, { n: 'freq', label: 'Days a week', type: 'number', step: 1, min: 1, max: 7, v: h?.freq || 7 }],
       o => { o.freq = +o.freq; h ? Object.assign(h, o) : S.habits.push({ id: uid(), days: {}, ...o }); commit(); }, h && (() => { drop(S.habits, h); commit(); })); },
