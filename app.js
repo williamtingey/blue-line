@@ -52,6 +52,13 @@ const CHALLENGES = [
   ['Learn one song, trick or joke', 'Show it to someone']
 ];
 
+// Garmin connection: kept apart from S so the sync code never ends up in a backup file.
+const GKEY = 'blueline-garmin';
+let G = {};
+try { G = JSON.parse(localStorage.getItem(GKEY)) || {}; } catch { /* set up again below */ }
+if (!G.code) G.code = [...crypto.getRandomValues(new Uint8Array(20))].map(x => x.toString(16).padStart(2, '0')).join('');
+const saveG = () => { try { localStorage.setItem(GKEY, JSON.stringify(G)); } catch { /* storage full */ } };
+saveG();
 let S, tab = 'today', lift = '';
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start fresh below */ }
 if (!S || S.v !== 1) S = seed();
@@ -85,6 +92,42 @@ function challenge() {
   const n = CHALLENGES.length, base = Math.round(gap('2026-12-28', mon) / 7);
   return { mon, c, text: CHALLENGES[(((base + (c.swap || 0) * 5) % n) + n) % n] };
 }
+
+/* ---- Garmin sync ---- */
+let syncing = false;
+async function sync(manual) {
+  if (!G.url || syncing || (!manual && (!navigator.onLine || Date.now() - (G.last || 0) < 18e5))) return;
+  syncing = true; if (manual) toast('Syncing with Garmin');
+  const began = Date.now();
+  try {
+    const since = G.last ? add(iso(new Date(G.last)), -14) : '', got = [];
+    for (let start = 0, more = true; more && start < 5000; start += 100) {
+      const res = await fetch(`${G.url}/runs?start=${start}${since ? '&since=' + since : ''}`, { headers: { Authorization: 'Bearer ' + G.code } });
+      const o = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(o.runs)) throw new Error(o.error || 'That address isn\'t your Garmin sync.');
+      got.push(...o.runs); more = o.more;
+    }
+    const hidden = new Set(S.hidden || []), hit = []; let n = 0;
+    for (const x of got) {
+      if (hidden.has(x.id)) continue;
+      let l = S.logs.find(y => y.gid === x.id);
+      if (!l) { // a run you typed in yourself becomes the Garmin one
+        l = S.logs.find(y => y.t === 'run' && !y.gid && y.date === x.date && Math.abs(y.v - x.km) <= Math.max(0.5, x.km * 0.1));
+        if (!l) { l = { id: uid(), t: 'run' }; S.logs.push(l); } n++;
+      }
+      Object.assign(l, { gid: x.id, date: x.date, v: x.km, sec: x.sec, hr: x.hr });
+      if (x.date >= S.start) hit.push(...tickDistances(x.km, x.date));
+    }
+    G.last = began; delete G.err; saveG(); save();
+    if (!$('#sheet').open) render();
+    if (manual || n) toast(hit.length ? `Milestone: ${hit.join(', ')}` : n ? `${n} new ${n === 1 ? 'run' : 'runs'} from Garmin` : 'Garmin is up to date');
+  } catch (e) {
+    G.err = e instanceof TypeError ? 'Couldn\'t reach your Garmin sync. Check the address and your connection.' : e.message; saveG();
+    if (manual) { render(); toast(G.err); }
+  } finally { syncing = false; }
+}
+const longest = x => { if (x.id !== 'run') return ''; const l = S.logs.filter(y => y.t === 'run').reduce((a, b) => !a || b.v > a.v ? b : a, null); return l ? ` Longest run: ${fmt(l.v)} km, ${nice(l.date)} ${l.date.slice(0, 4)}.` : ''; };
+const pace = l => { if (!l.sec || !l.v) return ''; const p = Math.round(l.sec / l.v); return `, ${Math.floor(p / 60)}:${String(p % 60).padStart(2, '0')} /km`; };
 
 /* ---- views ---- */
 const views = {
@@ -126,7 +169,7 @@ const views = {
   progress() {
     const wk = [...Array(12)].map((_, i) => add(monday(today()), (i - 11) * 7));
     let h = `<h1>Progress</h1><p class="mute">Last 12 weeks</p>`;
-    h += S.targets.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">${esc(x.unit)} a week. The dashed line is your target.</p>${bars(wk, wk.map(w => weekTotal(x.id, w)), x.goal, x.name)}</div>`).join('');
+    h += S.targets.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">${esc(x.unit)} a week. The dashed line is your target.${longest(x)}</p>${bars(wk, wk.map(w => weekTotal(x.id, w)), x.goal, x.name)}</div>`).join('');
     h += S.habits.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">Days a week</p>${bars(wk, wk.map(w => habitWeek(x, w)), x.freq, x.name)}</div>`).join('');
     const cd = Object.values(S.challenges).filter(c => c.done);
     h += `<div class="card"><h3>Challenges</h3><p class="mute num">${cd.length} done, ${cd.filter(c => c.done === 'full').length} of them bold</p></div>`;
@@ -144,17 +187,26 @@ const views = {
       h += `<div class="card"><label class="f" style="margin:0">Exercise<select id="lift">${names.map(n => `<option ${n === lift ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <p class="mute num" style="margin-top:12px">${text}</p>${line(pts, help ? 'kg of assistance' : body ? 'reps' : 'kg estimated one-rep max')}</div>`;
     } else h += `<p class="mute">Import your Strong history in Data to see your lifts.</p>`;
-    if (S.logs.length) h += `<h2>Recent logs</h2>` + [...S.logs].sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15).map(l => { const x = S.targets.find(y => y.id === l.t); return x ? `<div class="card row"><div><h3 class="num">${fmt(l.v)} ${esc(x.unit)}</h3><p class="mute">${esc(x.name)}, ${nice(l.date)}</p></div><button data-a="delLog" data-id="${l.id}">Delete</button></div>` : ''; }).join('');
+    if (S.logs.length) h += `<h2>Recent logs</h2>` + [...S.logs].sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15).map(l => { const x = S.targets.find(y => y.id === l.t); return x ? `<div class="card row"><div><h3 class="num">${fmt(l.v)} ${esc(x.unit)}</h3><p class="mute">${esc(x.name)}, ${nice(l.date)}${pace(l)}</p></div><button data-a="delLog" data-id="${l.id}">Delete</button></div>` : ''; }).join('');
     return h;
   },
   data() {
     return `<h1>Data</h1>
     <div class="card"><h3>Strong workouts</h3><p class="mute">In Strong, export your workouts as a CSV, then pick the file here. Workouts you've already imported are skipped.</p><p class="mute num">${S.workouts.length} imported</p><div class="btns"><button class="main" data-a="strong">Import Strong CSV</button></div></div>
     <div class="card"><h3>Backup</h3><p class="mute">Everything is stored only in this app on this phone. Clearing your browser data or removing the app can erase it.</p><p class="mute">${S.backup ? 'Last backup ' + nice(S.backup) : 'No backup yet'}</p><div class="btns"><button class="main" data-a="backup">Save backup</button><button data-a="restore">Restore backup</button></div></div>
-    <div class="card"><h3>Garmin</h3><p class="mute">Not connected yet. For now, log runs on the Today tab.</p></div>
+    ${garminCard()}
     <div class="card"><h3>Add to your home screen</h3><p class="mute">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open it in Chrome, tap the menu, then Add to Home screen.</p></div>`;
   }
 };
+const DEPLOY = 'https://deploy.workers.cloudflare.com/?url=https://github.com/williamtingey/blue-line/tree/main/garmin-sync';
+function garminCard() {
+  const n = S.logs.filter(l => l.gid).length;
+  if (G.url) return `<div class="card"><h3>Garmin</h3><p class="mute num">${n} runs synced${G.last ? ', last checked ' + nice(iso(new Date(G.last))) : ''}</p>${G.err ? `<p style="color:var(--bad)">${esc(G.err)}</p>` : ''}<div class="btns"><button class="main" data-a="sync">Sync now</button><button data-a="gUrl">Change address</button><button data-a="gCode">Copy sync code</button></div></div>`;
+  return `<div class="card"><h3>Garmin</h3><ol class="mute" style="padding-left:20px;margin:8px 0">
+    <li>Create a key at <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect</a> and copy it. Garmin shows it once.</li>
+    <li>Copy your sync code below.</li><li>Open <a href="${DEPLOY}" target="_blank" rel="noopener">Cloudflare</a>, paste in both, and deploy.</li><li>Paste the workers.dev address it gives you here.</li></ol>
+    <div class="btns"><button data-a="gCode">Copy sync code</button><button class="main" data-a="gUrl">Add address</button></div></div>`;
+}
 function track(g) {
   const s = S.start < g.date ? S.start : add(g.date, -1), span = Math.max(1, gap(s, g.date)), pos = d => Math.max(0, Math.min(100, gap(s, d) / span * 100));
   return `<div class="track" role="img" aria-label="${g.ms.filter(m => m.done).length} of ${g.ms.length} milestones done"><i style="width:${pos(today())}%"></i>${g.ms.map(m => `<b class="${m.done ? 'ok' : ''}" style="left:${pos(m.date)}%"></b>`).join('')}</div>`;
@@ -200,7 +252,14 @@ const acts = {
       const hit = t.id === 'run' ? tickDistances(+o.v, o.date) : [];
       commit(); toast(hit.length ? `Milestone: ${hit.join(', ')}` : 'Logged');
     }); },
-  delLog: b => { const l = S.logs.find(x => x.id === b.dataset.id); drop(S.logs, l); commit(); toast('Log deleted'); },
+  delLog: b => { const l = S.logs.find(x => x.id === b.dataset.id); if (l.gid) (S.hidden ??= []).push(l.gid); drop(S.logs, l); commit(); toast('Log deleted'); },
+  sync: () => sync(true),
+  gCode: async () => { try { await navigator.clipboard.writeText(G.code); toast('Sync code copied'); } catch { form('Your sync code', [{ n: 'c', label: 'Select and copy this', v: G.code }], () => {}); } },
+  gUrl: () => form('Garmin sync address', [{ n: 'url', label: 'The workers.dev address from Cloudflare', v: G.url || '' }], o => {
+    let u; try { u = new URL(/^https?:/.test(o.url.trim()) ? o.url.trim() : 'https://' + o.url.trim()); } catch { /* handled below */ }
+    if (!u || u.protocol !== 'https:' || !/^[\w.-]+\.[a-z]{2,}$/i.test(u.hostname)) { toast('That isn\'t a web address'); return; }
+    if (u.origin !== G.url) delete G.last; G.url = u.origin; delete G.err; saveG(); render(); sync(true);
+  }, G.url && (() => { delete G.url; delete G.last; delete G.err; saveG(); render(); })),
   chal: b => { const { mon, c } = challenge(), v = b.dataset.v;
     S.challenges[mon] = { swap: (c.swap || 0) + (v === 'swap' ? 1 : 0), ...(v === 'skip' ? { skip: 1 } : v === 'small' || v === 'full' ? { done: v } : {}) }; commit(); },
   ms: b => { const m = S.goals.find(g => g.id === b.dataset.g).ms.find(x => x.id === b.dataset.id); m.done ? delete m.done : m.done = today(); commit(); },
@@ -234,7 +293,7 @@ const acts = {
     const d = $('#sheet');
     d.innerHTML = `<h3>Replace everything in the app?</h3><p class="mute">The backup has ${o.logs.length} logs and ${o.workouts.length} workouts. What's in the app now will be lost.</p><div class="btns"><button class="main" id="yes">Replace</button><button id="no">Cancel</button></div>`;
     d.showModal(); $('#no').onclick = () => d.close();
-    $('#yes').onclick = () => { S = { ...seed(), ...o }; d.close(); commit(); toast('Backup restored'); };
+    $('#yes').onclick = () => { S = { ...seed(), ...o }; delete G.last; saveG(); d.close(); commit(); toast('Backup restored'); };
   })
 };
 function pick(accept, fn) {
@@ -245,8 +304,8 @@ function pick(accept, fn) {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) acts[b.dataset.a](b); });
 document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 let shown = today();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && shown !== today()) { shown = today(); render(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); if (!$('#sheet').open) render(); } sync(); });
 
-save(); render();
+save(); render(); sync();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

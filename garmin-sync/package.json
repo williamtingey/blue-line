@@ -1,0 +1,12 @@
+{
+  "name": "blue-line-garmin",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": { "bindings": {
+    "GARMIN_API_KEY": { "description": "Your Garmin Connect Personal API key" },
+    "SYNC_CODE": { "description": "The sync code copied from Blue Line, Data tab" },
+    "ALLOWED_ORIGIN": { "description": "Leave as it is" }
+  } }
+}
