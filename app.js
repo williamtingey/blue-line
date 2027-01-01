@@ -133,9 +133,9 @@ async function sync(manual) {
       const o = await call('/recovery?date=' + today()); S.rec = { ...S.rec, ...o.days };
       for (const d of Object.keys(S.rec)) if (d < add(today(), -60)) delete S.rec[d];
       G.miss = o.missing?.length ? o.missing.join(', ') : ''; } catch (e) { G.miss = e.message; }
-    G.last = began; delete G.err; saveG(); save(); if (!$('#sheet').open) render();
+    G.last = began; delete G.err; saveG(); save(); bg();
     await note(); saveG();
-    if (!$('#sheet').open) render();
+    bg();
     if (manual || n) toast(hit.length ? `Milestone: ${hit.join(', ')}` : n ? `${n} new ${n === 1 ? 'run' : 'runs'} from Garmin` : 'Garmin is up to date');
   } catch (e) {
     G.err = e instanceof TypeError ? 'Couldn\'t reach your Garmin sync. Check the address and your connection.' : e.message; saveG();
@@ -170,7 +170,7 @@ function facts() {
   return { today: nice(t), call: { recovery: ready.level, because: ready.why, do_today: s.title, detail: s.text, max_km_today: s.km, gym_today: gym ? gym.title + (gym.light ? ', lighter than usual' : '') + (gym.date && gap(gym.date, t) > 28 ? ', first in over 4 weeks so start light' : '') : gymToday() ? 'already done' : 'no gym session' },
     food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined,
     last_7_nights: [...Array(7)].map((_, i) => add(t, -i)).filter(d => S.rec?.[d]).map(d => ({ date: d, sleep_score: S.rec[d].sleep, hours_slept: S.rec[d].hours, hrv: S.rec[d].hrv, resting_hr: S.rec[d].rhr })),
-    this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
+    this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), last_gym_sessions: byNewest().slice(0, 3).map(w => ({ date: w.date, name: titleOf(w), sets: fullOf(w).slice(0, 7).map(([n, s]) => n + ': ' + working(s).slice(0, 5).map(x => setText(n, x)).join('; ')) })), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
     recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), goal: race && { name: race.name, days_away: gap(t, race.date) } };
 }
 async function note() { // one AI update per day, refreshed when a new run or last night's sleep arrives
@@ -221,7 +221,7 @@ async function ask(q) {
 const pace = l => { if (!l.sec || !l.v) return ''; const p = Math.round(l.sec / l.v); return `, ${Math.floor(p / 60)}:${String(p % 60).padStart(2, '0')} /km`; };
 
 /* ---- views ---- */
-const ICON = { today: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', food: '<path d="M4 11h16a8 8 0 0 1-16 0zM9 21h6M9 7V4M14 7V4"/>', coach: '<path d="M4 5h16v11h-9l-4.5 4v-4H4z"/>', plan: '<path d="M6 21V4h12l-3 4.5 3 4.5H6"/>', progress: '<path d="M5 20v-7M12 20V5M19 20V9"/>',
+const ICON = { today: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', food: '<path d="M4 11h16a8 8 0 0 1-16 0zM9 21h6M9 7V4M14 7V4"/>', coach: '<path d="M4 5h16v11h-9l-4.5 4v-4H4z"/>', plan: '<path d="M6 21V4h12l-3 4.5 3 4.5H6"/>', gym: '<path d="M3 10v4M6.5 7v10M17.5 7v10M21 10v4M6.5 12h11"/>',
   gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>', plus: '<path d="M12 5v14M5 12h14"/>', camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.4"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', warn: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>' };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const ART = {
@@ -232,13 +232,14 @@ const ART = {
 const art = k => `<svg class="art" viewBox="0 0 362 210" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${ART[k]}</svg>`;
 const cap = t => t[0].toUpperCase() + t.slice(1);
 const views = {
+  gym: () => gymView(),
   today() {
     const t = today(), { ready, s, gym } = todayCall(), tired = ready.level === 'tired', ran = /done$/.test(s.title), lifted = gymToday();
     const warn = (tired || ready.level === 'ok') && ready.why.length ? `<p class="warn">${icon('warn')}${esc(cap(ready.why[0]))}</p>` : '';
     let h = `<div class="top"><p>${D(t).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p><button class="icon" data-a="tab" data-id="data" aria-label="Settings">${icon('gear')}</button></div>`;
     const stale = gym?.date && gap(gym.date, t) > 28;
     const gymCard = solo => `<section class="gym ${solo ? 'solo' : ''}">${solo ? warn : ''}<h2>${esc(gym.title)}</h2>${gym.light || stale ? `<p style="margin-top:8px;font-weight:500">${stale ? 'It\'s been a while, so start well below these weights.' : 'Go a bit lighter than usual today.'}</p>` : ''}
-      ${gym.lifts.length ? `<ul class="num">${gym.lifts.map(l => `<li><span>${esc(l.name)}</span><span>${esc(l.best)}</span></li>`).join('')}</ul><p style="margin:-8px 0 16px">Best sets from ${nice(gym.date)}</p>` : '<p style="margin:10px 0 16px">Import your Strong history to see your last session here.</p>'}<button data-a="gymDone" data-g="${gym.group || ''}">Done</button></section>`;
+      ${gym.lifts.length ? `<ul class="num">${gym.lifts.map(l => `<li><span>${esc(l.name)}</span><span>${esc(l.best)}</span></li>`).join('')}</ul><p style="margin:-8px 0 16px">Best sets from ${nice(gym.date)}</p>` : '<p style="margin:10px 0 16px">Import your Strong history to see your last session here.</p>'}${S.active?.mode === 'live' ? '<button data-a="tab" data-id="gym">Back to your workout</button>' : `<button data-a="${gym.group ? 'startGroup' : 'startEmpty'}" data-g="${gym.group || ''}">Start</button>`}</section>`;
     if (s.km > 0) {
       const n = fmt(s.km), size = [0, .35, .27, .25, .21][Math.min(4, n.length)];
       h += `<section class="hero ${gym ? 'two' : ''}">${art('run')}${warn}<h1>${s.title.startsWith('Long') ? 'Long run today' : 'Easy run today'}</h1><p class="huge num" style="font-size:calc(min(100vw,560px)*${size})">${n} km</p><p class="say">${esc(s.text)}</p></section>` + (gym ? gymCard(false) : '');
@@ -272,7 +273,7 @@ const views = {
   },
   plan() {
     const t = today(), mon = monday(t), ch = challenge(), next = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0];
-    let h = `<h1>Plan</h1>`;
+    let h = `<h1>Plan</h1><div class="seg" role="group" aria-label="View"><button data-a="tab" data-id="plan" aria-pressed="true">Plan</button><button data-a="tab" data-id="progress" aria-pressed="false">Progress</button></div>`;
     if (next) { const left = gap(t, next.date); h += `<section class="card race"><p class="num"><span class="big">${left}</span> ${left === 1 ? 'day' : 'days'} to ${esc(next.name)}</p>${track(next)}</section>`; }
     h += `<h2>This week</h2>` + S.targets.map(x => {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), rw = x.id === 'run' ? runWeeks() : [0];
@@ -297,7 +298,7 @@ const views = {
   },
   progress() {
     const wk = [...Array(12)].map((_, i) => add(monday(today()), (i - 11) * 7));
-    let h = `<h1>Progress</h1><p class="mute" style="margin:-8px 6px 14px">Last 12 weeks. Tap a bar for the number.</p>`;
+    let h = `<h1>Progress</h1><div class="seg" role="group" aria-label="View"><button data-a="tab" data-id="plan" aria-pressed="false">Plan</button><button data-a="tab" data-id="progress" aria-pressed="true">Progress</button></div><p class="mute" style="margin:-8px 6px 14px">Last 12 weeks. Tap a bar for the number.</p>`;
     h += S.targets.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">${esc(x.unit)} a week. The dashed line is your target.${longest(x)}</p>${bars(wk, wk.map(w => weekTotal(x.id, w)), wk.map(w => goalFor(x, w)), x.name, null, x.unit)}</div>${x.id === 'run' ? `<div class="card"><h3>Longest run each week</h3><p class="mute">km</p>${bars(wk, wk.map(longIn), null, 'Longest run', null, 'km')}</div>` : ''}`).join('');
     h += S.habits.filter(x => Object.keys(x.days).length).map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">Days a week</p>${bars(wk, wk.map(w => habitWeek(x, w)), x.freq, x.name, null, 'days')}</div>`).join('');
     const cd = Object.values(S.challenges).filter(c => c.done);
@@ -321,7 +322,7 @@ const views = {
   },
   data() {
     return `<h1>Settings</h1>
-    <div class="card"><h3>Strong workouts</h3><p class="mute">In Strong, export your workouts as a CSV, then pick the file here. Workouts you've already imported are skipped.</p><p class="mute num">${S.workouts.length} imported</p><div class="btns"><button class="main" data-a="strong">Import Strong CSV</button></div></div>
+    <div class="card"><h3>Workouts</h3><p class="mute">To bring in Strong, export your workouts there as a CSV, then pick the file here. Days you've logged in this app are left alone.</p><p class="mute num">${S.workouts.length} workouts</p>${S.workouts.some(w => !w.full) ? '<p style="margin-top:8px;font-weight:600">Import your Strong file once more to get every set, not only your best ones.</p>' : ''}<div class="btns"><button class="main" data-a="strong">Import Strong CSV</button><button data-a="csv">Export CSV</button></div></div>
     <div class="card"><h3>Backup</h3><p class="mute">Everything is stored only in this app on this phone. Clearing your browser data or removing the app can erase it.</p><p class="mute">${S.backup ? 'Last backup ' + nice(S.backup) : 'No backup yet'}</p><div class="btns"><button class="main" data-a="backup">Save backup</button><button data-a="restore">Restore backup</button></div></div>
     ${garminCard()}
     <div class="card"><h3>Add to your home screen</h3><p class="mute">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open it in Chrome, tap the menu, then Add to Home screen.</p></div>`;
@@ -355,19 +356,23 @@ function line(p, unit) {
   return `<svg class="chart" viewBox="0 0 340 132" role="img" aria-label="From ${fmt(ys[0])} to ${fmt(ys[ys.length - 1])} ${unit}"><polyline fill="none" stroke="var(--line)" stroke-width="2.5" stroke-linejoin="round" points="${p.map(q => X(q[0]) + ',' + Y(q[1])).join(' ')}"/>
     <text x="301" y="${Y(hi) + 4}">${fmt(hi)}</text>${hi > lo ? `<text x="301" y="${Y(lo) + 4}">${fmt(lo)}</text>` : ''}<text x="0" y="128">${a.slice(0, 7)}</text><text x="294" y="128" text-anchor="end">${p[p.length - 1][0].slice(0, 7)}</text></svg>`;
 }
+// redraw after something in the background, but never under someone's typing
+function bg() { if (!$('#sheet').open && !(tab === 'gym' && S.active && /INPUT/.test(document.activeElement?.tagName))) render(); }
 const keep = ['ask', 'ate'];
 function render() {
   const old = keep.map(id => { const e = document.getElementById(id); return e && { id, v: e.value, f: document.activeElement === e }; }).filter(Boolean);
   $('#app').innerHTML = views[tab]();
-  $('#tabs').innerHTML = ['today', 'food', 'coach', 'plan', 'progress'].map(t => `<button data-a="tab" data-id="${t}" ${t === tab ? 'aria-current="page"' : ''}>${icon(t)}${cap(t)}</button>`).join('');
+  const cur = tab === 'progress' ? 'plan' : tab;
+  $('#tabs').innerHTML = ['today', 'gym', 'food', 'coach', 'plan'].map(t => `<button data-a="tab" data-id="${t}" ${t === cur ? 'aria-current="page"' : ''}>${icon(t)}${cap(t)}</button>`).join('');
   for (const o of old) { const e = document.getElementById(o.id); if (e) { if (o.v) e.value = o.v; if (o.f) e.focus({ preventScroll: true }); } }
+  dock();
 }
 const commit = () => { save(); render(); };
 
 /* ---- forms ---- */
 function form(title, fields, onSave, onDelete) {
   const d = $('#sheet');
-  d.innerHTML = `<form><h3>${esc(title)}</h3>${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.n}" type="${f.type || 'text'}" value="${esc(f.v)}" ${f.opt ? '' : 'required'} ${f.type === 'number' ? `inputmode="decimal" step="${f.step || 'any'}" min="${f.min ?? 0.1}" ${f.max ? `max="${f.max}"` : ''}` : 'maxlength="80"'} ${f.type === 'date' && f.max ? `max="${f.max}"` : ''}></label>`).join('')}
+  d.scrollTop = 0; d.innerHTML = `<form><h3>${esc(title)}</h3>${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.n}" type="${f.type || 'text'}" value="${esc(f.v)}" ${f.opt ? '' : 'required'} ${f.type === 'number' ? `inputmode="decimal" step="${f.step || 'any'}" min="${f.min ?? 0.1}" ${f.max ? `max="${f.max}"` : ''}` : 'maxlength="80"'} ${f.type === 'date' && f.max ? `max="${f.max}"` : ''}></label>`).join('')}
     <div class="btns"><button class="main">Save</button><button type="button" data-x="c">Cancel</button>${onDelete ? '<button type="button" class="bad" data-x="d">Delete</button>' : ''}</div></form>`;
   d.querySelector('form').onsubmit = e => { e.preventDefault(); const o = Object.fromEntries(new FormData(e.target)); d.close(); onSave(o); };
   d.querySelector('[data-x=c]').onclick = () => d.close();
@@ -378,6 +383,7 @@ function form(title, fields, onSave, onDelete) {
 const drop = (arr, x) => arr.splice(arr.indexOf(x), 1);
 
 const acts = {
+  ...gymActs,
   tab: b => { tab = b.dataset.id; render(); scrollTo(0, 0); },
   habit: b => { const h = S.habits.find(x => x.id === b.dataset.id), d = b.dataset.d; h.days[d] ? delete h.days[d] : h.days[d] = 1; commit(); },
   log: b => { const t = S.targets.find(x => x.id === b.dataset.id);
@@ -420,18 +426,16 @@ const acts = {
     form(h ? 'Edit habit' : 'New habit', [{ n: 'name', label: 'Habit', v: h?.name }, { n: 'freq', label: 'Days a week', type: 'number', step: 1, min: 1, max: 7, v: h?.freq || 7 }],
       o => { o.freq = +o.freq; h ? Object.assign(h, o) : S.habits.push({ id: uid(), days: {}, ...o }); commit(); }, h && (() => { drop(S.habits, h); commit(); })); },
   strong: () => pick('.csv,text/csv,text/plain', text => {
-    const have = new Set(S.workouts.map(w => w.key)), all = parseStrong(text), fresh = all.filter(w => !have.has(w.key)), seen = new Set(all.map(w => w.key));
-    S.workouts = S.workouts.filter(w => !seen.has(w.key)).concat(all); // refresh known workouts, add new ones
+    const mine = new Set(S.workouts.filter(w => w.app).map(w => w.date)), hide = new Set(S.hideW || []);
+    const have = new Set(S.workouts.map(w => w.key)), all = parseStrong(text).filter(w => !mine.has(w.date) && !hide.has(w.key)), fresh = all.filter(w => !have.has(w.key)), seen = new Set(all.map(w => w.key)); // a day logged here wins over Strong
+    const old = S.workouts.filter(w => seen.has(w.key) && !w.full).length;
+    for (const w of [...all].sort((a, b) => a.key < b.key ? -1 : 1)) { Object.assign(S.rest ??= {}, w.rest); delete w.rest; }
+    S.workouts = S.workouts.filter(w => !seen.has(w.key)).concat(all);
     const days = new Set(all.map(w => w.date)); S.logs = S.logs.filter(l => !(l.t === 'gym' && days.has(l.date)));
-     commit(); toast(fresh.length ? `Imported ${fresh.length} workouts` : all.length ? 'Nothing new to import' : 'No workouts found in that file');
+    commit(); toast(fresh.length ? `Imported ${fresh.length} workouts` : old ? `Added every set to ${old} workouts` : all.length ? 'Nothing new to import' : 'No new workouts in that file');
   }),
   backup: async () => {
-    const name = `blue-line-backup-${today()}.json`, f = new File([JSON.stringify(S)], name, { type: 'application/json' });
-    try {
-      if (navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f] });
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-      S.backup = today(); commit();
-    } catch (e) { if (e.name !== 'AbortError') toast('Backup failed. Try again.'); }
+    if (await share(`blue-line-backup-${today()}.json`, JSON.stringify(S), 'application/json')) { S.backup = today(); commit(); }
   },
   restore: () => pick('.json,application/json', text => {
     let o; try { o = JSON.parse(text); } catch { /* handled below */ }
@@ -442,6 +446,14 @@ const acts = {
     $('#yes').onclick = () => { S = { ...seed(), ...o }; delete G.last; saveG(); d.close(); commit(); toast('Backup restored'); };
   })
 };
+async function share(name, text, type) {
+  const f = new File([text], name, { type });
+  try {
+    if (navigator.canShare?.({ files: [f] })) await navigator.share({ files: [f] });
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+    return true;
+  } catch (e) { if (e.name !== 'AbortError') toast('That didn\'t save. Try again.'); return false; }
+}
 function pick(accept, fn) {
   const f = $('#file'); f.value = ''; f.accept = accept;
   f.onchange = async () => { if (!f.files[0]) return; try { fn(await f.files[0].text()); } catch (e) { toast(e.message); } };
@@ -451,7 +463,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('submit', e => { const id = e.target.id; if (id !== 'askf' && id !== 'eatf') return; e.preventDefault(); const i = $(id === 'askf' ? '#ask' : '#ate'), q = i.value.trim(); if (!q) return; i.value = ''; id === 'askf' ? ask(q) : estimate(q); });
 document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 let shown = today();
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); if (!$('#sheet').open) render(); } sync(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); });
 
 save(); render(); sync();
 navigator.storage?.persist?.();
