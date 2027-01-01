@@ -109,3 +109,6 @@ details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:
 #sheet:has(.fh){padding-top:24px}
 .fh>.art{overflow:visible}
 .list .mo{border:0}.list .mo h2{margin:20px 0 4px}.list .mo+li{border-top:0}.list .mo:first-child h2{margin-top:0}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:10px;text-align:center}.cal span{font-size:.85rem;color:var(--mute);padding:4px 0}.cal button{min-height:44px;padding:0;border:0;border-radius:14px;background:var(--bg);font-weight:500}.cal button.now{box-shadow:inset 0 0 0 2px var(--line)}.cal button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:700}.cal button:disabled{background:none;color:var(--mute);opacity:.6}
+.mos{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:12px}.mos button{border:0;border-radius:14px;background:var(--bg);padding:8px 0;display:block;text-align:center;font-weight:400}.mos span{display:block;font-size:.85rem;color:var(--mute)}.mos b{font-size:1.15rem}.mos button:disabled{opacity:.55}.btns button svg{width:18px;height:18px;margin-right:6px;vertical-align:-3px}
+.big1{font:800 4.6rem/.95 var(--head);letter-spacing:-.04em;margin:0 0 4px -2px}.btns button:has(>svg){display:inline-flex;align-items:center}

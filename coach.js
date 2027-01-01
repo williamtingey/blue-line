@@ -197,6 +197,13 @@
     const v = z => { const m = mean(z); return sum(z.map(q => (q - m) ** 2)) / (z.length - 1); }, se = Math.sqrt(v(a) / a.length + v(b) / b.length), d = mean(a) - mean(b);
     return { cut, short: a.length, long: b.length, diff: d, pct: Math.round(d / mean(b) * 100), clear: se > 0 && Math.abs(d / se) >= 2.4 };
   }
+  // Nights with a drink against nights without, since tracking began. Returns null until the gap is clear.
+  function drinkSleep(rec, drinks, from, day) {
+    const a = [], b = []; for (let d = from; d < day; d = plus(d, 1)) { const v = rec?.[plus(d, 1)]?.sleep; if (v) (drinks[d] ? a : b).push(v); } // the night of the 5th is scored on the 6th
+    if (a.length < 4 || b.length < 4) return null;
+    const v = z => { const m = mean(z); return sum(z.map(q => (q - m) ** 2)) / (z.length - 1); }, se = Math.sqrt(v(a) / a.length + v(b) / b.length), diff = Math.round(mean(a) - mean(b));
+    return se > 0 && Math.abs(diff / se) >= 2.4 ? { diff, drank: a.length, dry: b.length } : null;
+  }
   // A look back at one finished week. x: as day(), plus { mon, food: { date: kcal }, weight: { date: kg }, stepGoal }
   function week(x) {
     const days = m => [0, 1, 2, 3, 4, 5, 6].map(i => plus(m, i)), pick = (m, f) => days(m).map(f).filter(Boolean), r1 = n => Math.round(n * 10) / 10;
@@ -220,6 +227,6 @@
       : ['Same again', `Good week. Repeat it, with ${next ? `${next} km of running` : 'the same training'}.`];
     return { mon: x.mon, ...w, goal, long: pl?.[1] || 0, gymGoal: x.gymGoal, usualKm: usual('km'), usualSleep: usual('sleep'), usualSteps: usual('steps'), usualKcal: usual('kcal'), kgChange: kg, patterns, nightsTotal: nights.length, tip, any: !!(w.runs || w.gym || w.nights || w.foodDays) };
   }
-  root.Coach = { project, steps, makePlan, ahead, timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  root.Coach = { drinkSleep, project, steps, makePlan, ahead, timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,6 +10,8 @@
   const ok = (y, m, d) => { const t = new Date(Date.UTC(y, m, d)); return t.getUTCMonth() === m && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
   const near = (m, d, today) => { const y = +today.slice(0, 4), a = ok(y, m, d); return a && a >= today ? a : ok(y + 1, m, d); }; // the next time that date comes round
   function parseQuick(text, today) {
+    const dr = text.trim().match(/^(?:i )?(?:drank|was drinking|went drinking|had (?:a few |some |a couple of )?(?:drinks|beers|wines)|drinks|drinking)(?: .*)? (last night|tonight)$/i) || text.trim().match(/^(?:i )?drank ?(last night|tonight)?$/i);
+    if (dr && !/\d/.test(text)) return { kind: 'drink', t: 'Drinks', d: /tonight/i.test(dr[1] || '') ? today : plus(today, -1), ed: null, time: null, end: null };
     let s = ' ' + text.trim().replace(/\s+/g, ' ') + ' ', d = null, ed = null, time = null, end = null, dayAt = -1;
     const take = (re, f) => { const m = s.match(re); if (!m) return false; const r = f(m); if (r === false) return false; s = s.slice(0, m.index) + ' \u0001 ' + s.slice(m.index + m[0].length); dayAt = 1; return true; };
     const R = x => new RegExp('(?<![\\w])(?:on |from |this |by )?' + x + '(?![\\w])', 'i'), nextDay = (w, skip) => { let n = (W.indexOf(w.toLowerCase()) - wd(today) + 7) % 7; if (skip && n < 7) n += n === 0 || skip === 'next' && n <= 2 ? 7 : 0; return plus(today, n); };
