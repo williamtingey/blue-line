@@ -1,0 +1,8 @@
+{
+  // Cloudflare builds this repo from its root. This deploys only the Garmin sync function, not the app (GitHub Pages serves that).
+  "name": "blue-line",
+  "main": "garmin-sync/src/index.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "vars": { "ALLOWED_ORIGIN": "https://williamtingey.github.io" }
+}
