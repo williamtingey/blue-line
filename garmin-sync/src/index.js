@@ -1,5 +1,6 @@
 // Holds your Garmin Personal API key, hands your runs and recovery data to Blue Line, and runs its AI coach.
 // Secrets (set in Cloudflare, never in this repo): GARMIN_API_KEY, SYNC_CODE
+import { makeMorning } from './morning.js';
 const GARMIN = 'https://personal.connectapi.garmin.com';
 const PAGE = 100;
 let cached = null; // { token, until }
@@ -96,6 +97,7 @@ async function food(env, body) {
   }
   throw [502, /neuron|quota|4006|3036/i.test(String(err)) ? 'The free AI allowance is used up for today. Add it by hand.' : 'The AI couldn\'t work that out. Add it by hand.'];
 }
+export const Morning = makeMorning({ recovery, runs });
 export default {
   async fetch(req, env) {
     const head = { 'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '86400', Vary: 'Origin', 'Cache-Control': 'no-store' };
@@ -103,7 +105,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     const url = new URL(req.url);
     const route = req.method + ' ' + url.pathname;
-    if (!['GET /runs', 'GET /recovery', 'POST /coach', 'POST /food'].includes(route)) return send({ error: 'Blue Line Garmin sync is running. Paste this address into the app.' }, url.pathname === '/' ? 200 : 404);
+    if (!['GET /runs', 'GET /recovery', 'POST /coach', 'POST /food', 'GET /morning', 'POST /morning'].includes(route)) return send({ error: 'Blue Line Garmin sync is running. Paste this address into the app.' }, url.pathname === '/' ? 200 : 404);
     if (!env.GARMIN_API_KEY || !env.SYNC_CODE || env.SYNC_CODE.trim().length < 20) return send({ error: 'Add the GARMIN_API_KEY and SYNC_CODE secrets in Cloudflare.' }, 503);
     if (!await same((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), env.SYNC_CODE.trim())) return send({ error: 'The sync code doesn\'t match the one in Cloudflare.' }, 401);
     const fail = e => { if (Array.isArray(e)) return send({ error: e[1] }, e[0]); console.log('Error', String(e)); return send({ error: 'Could not reach Garmin. Try again later.' }, 502); };
@@ -117,6 +119,11 @@ export default {
       try { body = raw.length < (route === 'POST /food' ? 1500000 : 30000) && JSON.parse(raw); } catch { /* handled below */ }
       if (!body || typeof body !== 'object') return send({ error: 'Bad request' }, 400);
       try { return send(await (route === 'POST /food' ? food : coach)(env, body)); } catch (e) { return fail(e); }
+    }
+    if (url.pathname === '/morning') {
+      if (!env.MORNING) return send({ error: 'Morning messages aren\'t set up in Cloudflare yet.' }, 503);
+      const raw = req.method === 'POST' ? await req.text() : undefined; if (raw !== undefined) { try { if (raw.length > 30000 || typeof JSON.parse(raw) !== 'object' || !JSON.parse(raw)) throw 0; } catch { return send({ error: 'Bad request' }, 400); } }
+      try { const r = await env.MORNING.get(env.MORNING.idFromName('me')).fetch('https://morning/', { method: req.method, body: raw }); return send(await r.json(), r.status); } catch (e) { console.log('Morning failed', String(e)); return send({ error: 'The morning message didn\'t save. Try again.' }, 502); }
     }
     const start = Number(url.searchParams.get('start') || 0), since = url.searchParams.get('since');
     if (!Number.isInteger(start) || start < 0 || (since && !/^\d{4}-\d\d-\d\d$/.test(since))) return send({ error: 'Bad request' }, 400);

@@ -87,3 +87,5 @@ input.title{width:100%;border:0;background:none;font:700 2rem/1.15 var(--head);l
 details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:600}.mus{display:grid;grid-template-columns:minmax(0,1.1fr) 1fr 34px;gap:10px;align-items:center;padding:5px 0}.mus i{height:10px;border-radius:5px;background:var(--rule);overflow:hidden}.mus u{display:block;height:100%;background:var(--line);border-radius:5px}.mus span:last-child{text-align:right;font-weight:600}
 .note{margin-top:16px;padding-top:14px;border-top:1px solid var(--rule)}
 .vs{display:grid;grid-template-columns:1fr 1fr;gap:22px}.vs p:first-child{font-weight:600}.kcal .vs .huge{font-size:clamp(2rem,11vw,3.1rem);margin-top:4px}.vs .bar{margin-top:10px}
+.eat.look{margin-bottom:12px;font-weight:600}.wk{font:700 1.5rem/1.1 var(--head);white-space:nowrap}.tipt{font-size:2rem;line-height:1.08;letter-spacing:-.02em;margin:6px 0 10px}
+.hero:not(.night) .warn~.say{max-width:20ch}

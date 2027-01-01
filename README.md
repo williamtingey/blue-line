@@ -7,7 +7,7 @@ Training and food tracker PWA. Plain HTML, CSS and JavaScript, no build step.
 - `strong.js`: reads and writes Strong's CSV layout
 - `coach.js`: rules for today's call (the AI explains it, never overrides it)
 - `sw.js`: offline cache
-- `garmin-sync/`: Cloudflare Worker that holds your Garmin key (as a secret) and returns your runs and recovery data, and runs the AI coach on Workers AI
+- `garmin-sync/`: Cloudflare Worker that holds your Garmin key (as a secret) and returns your runs and recovery data, and runs the AI coach on Workers AI. Also sends the morning message (`morning.js`, `push.js`), using the same `coach.js` rules. Deployed by the root `wrangler.jsonc`
 
 Run locally: `python -m http.server`, then open http://localhost:8000
 

@@ -104,6 +104,48 @@
     const kcal = eaten - slope * 7700; if (kcal < 1500 || kcal > 6000) return { ...out, odd: true };
     return { ...out, ready: true, kcal: r(kcal), give: Math.max(100, r(1.6 * Math.hypot(se, me))), eaten: r(eaten), perWeek: Math.round(slope * 70) / 10 };
   }
-  root.Coach = { baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  const plus = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10), dow = d => (new Date(d + 'T00:00Z').getUTCDay() + 6) % 7, sum = a => a.reduce((x, y) => x + y, 0);
+  // Everything for one day's call. Shared by the app and the morning message, so they always agree.
+  // x: { day, rec, runs: [{ date, v, sec }], runGoal, plan: { monday: [km, long] }, gymGoal (null for none), gym: [{ date, group, ex, n }] newest first }
+  function day(x) {
+    const t = x.day, mon = plus(t, -dow(t)), inWk = l => l.date >= mon && l.date < plus(mon, 7), pl = x.plan?.[mon], km = d => sum(x.runs.filter(l => l.date === d).map(l => l.v));
+    const ready = readiness(x.rec, t), longDone = !!pl?.[1] && Math.max(0, ...x.runs.filter(inWk).map(l => l.v)) >= pl[1];
+    const paces = x.runs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
+    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
+    const g = x.gymGoal == null ? null : gym({ day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
+    return { ready, s, gym: g };
+  }
+  // Looks for a difference between two groups of days that's bigger than normal day-to-day wobble.
+  function split(pairs) { // [[hours slept, value]]: shorter half of nights against the longer half
+    if (pairs.length < 10) return null;
+    const h = pairs.map(p => p[0]).sort((a, b) => a - b), cut = h[Math.floor(h.length / 2)], a = pairs.filter(p => p[0] < cut).map(p => p[1]), b = pairs.filter(p => p[0] >= cut).map(p => p[1]);
+    if (a.length < 4 || b.length < 4) return null;
+    const v = z => { const m = mean(z); return sum(z.map(q => (q - m) ** 2)) / (z.length - 1); }, se = Math.sqrt(v(a) / a.length + v(b) / b.length), d = mean(a) - mean(b);
+    return { cut, short: a.length, long: b.length, diff: d, pct: Math.round(d / mean(b) * 100), clear: se > 0 && Math.abs(d / se) >= 2.4 };
+  }
+  // A look back at one finished week. x: as day(), plus { mon, food: { date: kcal }, weight: { date: kg }, stepGoal }
+  function week(x) {
+    const days = m => [0, 1, 2, 3, 4, 5, 6].map(i => plus(m, i)), pick = (m, f) => days(m).map(f).filter(Boolean), r1 = n => Math.round(n * 10) / 10;
+    const one = m => {
+      const rs = x.runs.filter(l => l.date >= m && l.date < plus(m, 7)), hours = pick(m, d => x.rec?.[d]?.hours), steps = pick(m, d => x.rec?.[d]?.steps), full = days(m).filter(d => x.food?.[d] >= 1000), both = full.filter(d => x.rec?.[d]?.cal > 1200), kg = pick(m, d => x.weight?.[d]);
+      return { km: r1(sum(rs.map(l => l.v))), runs: rs.length, longest: r1(Math.max(0, ...rs.map(l => l.v))), gym: sum(x.gym.filter(g => g.date >= m && g.date < plus(m, 7)).map(g => g.n || 1)), nights: hours.length, sleep: hours.length >= 3 ? r1(mean(hours)) : null, short: hours.filter(h => h < 6).length, steps: steps.length >= 3 ? Math.round(mean(steps) / 100) * 100 : null,
+        foodDays: full.length, kcal: full.length >= 3 ? Math.round(mean(full.map(d => x.food[d])) / 50) * 50 : null, cal: both.length >= 3 ? Math.round(mean(both.map(d => x.rec[d].cal)) / 50) * 50 : null, kg: kg.length >= 2 ? mean(kg) : null };
+    };
+    const w = one(x.mon), before = [1, 2, 3, 4].map(i => one(plus(x.mon, -7 * i))), usual = k => { const v = before.map(b => b[k]).filter(z => z != null); return v.length >= 2 ? r1(mean(v)) : null; }, pl = x.plan?.[x.mon], goal = pl?.[0] || x.runGoal || 0;
+    const kg = w.kg != null && before[0].kg != null ? r1(w.kg - before[0].kg) : null;
+    const nights = Object.keys(x.rec || {}).filter(d => x.rec[d].hours && d < plus(x.mon, 7)), patterns = [], found = (s, t) => { if (s?.clear) patterns.push(t(s)); }, hh = h => String(r1(h));
+    const perKm = nights.flatMap(d => x.runs.filter(l => l.date === d && l.v >= 3 && l.sec && l.hr).map(l => [x.rec[d].hours, l.sec / 60 * l.hr / l.v])); // heartbeats per km: how hard the body worked, whatever the pace
+    found(split(perKm), s => `After nights under ${hh(s.cut)} hours, your heart works about ${Math.abs(s.pct)}% ${s.diff > 0 ? 'harder' : 'less'} for each km you run (${s.short} runs against ${s.long}).`);
+    found(split(nights.filter(d => x.food?.[d] >= 1000).map(d => [x.rec[d].hours, x.food[d]])), s => `After nights under ${hh(s.cut)} hours, you eat about ${Math.round(Math.abs(s.diff) / 50) * 50} kcal ${s.diff > 0 ? 'more' : 'less'} that day (${s.short} days against ${s.long}).`);
+    found(split(nights.filter(d => x.rec[d].steps).map(d => [x.rec[d].hours, x.rec[d].steps])), s => `After nights under ${hh(s.cut)} hours, you take about ${(Math.round(Math.abs(s.diff) / 100) * 100).toLocaleString('en')} ${s.diff > 0 ? 'more' : 'fewer'} steps that day (${s.short} days against ${s.long}).`);
+    const next = x.plan?.[plus(x.mon, 7)]?.[0] || x.runGoal || 0, tip = w.sleep != null && (w.sleep < 6.5 || w.short >= 3) ? ['Sleep first', `You averaged ${w.sleep} hours${w.short ? `, with ${w.short} ${w.short === 1 ? 'night' : 'nights'} under 6` : ''}. Pick two nights this week to be in bed 45 minutes earlier. It helps every other number here.`]
+      : goal && w.km > goal * 1.3 && w.km > (usual('km') || 0) * 1.3 && w.km - goal >= 4 ? ['Don\'t add more yet', `You ran ${w.km} km against a plan of ${goal}. Go back to ${next} km this week so your legs catch up.`]
+      : goal && w.km < goal * 0.6 ? ['Just get back to the plan', `You ran ${w.km} of ${goal} km. Don't make up the missed distance. Aim for this week's ${next} km, starting with a short one.`]
+      : x.gymGoal && w.gym < x.gymGoal ? ['Book in the gym', `You got to ${w.gym} of ${x.gymGoal} sessions. Choose the days now and the rest gets easier.`]
+      : w.steps != null && x.stepGoal && w.steps < x.stepGoal * 0.75 ? ['Walk a bit more', `You averaged ${w.steps.toLocaleString('en')} steps. One 20-minute walk a day adds about 2,000.`]
+      : ['Same again', `Good week. Repeat it, with ${next ? `${next} km of running` : 'the same training'}.`];
+    return { mon: x.mon, ...w, goal, long: pl?.[1] || 0, gymGoal: x.gymGoal, usualKm: usual('km'), usualSleep: usual('sleep'), usualSteps: usual('steps'), usualKcal: usual('kcal'), kgChange: kg, patterns, nightsTotal: nights.length, tip, any: !!(w.runs || w.gym || w.nights || w.foodDays) };
+  }
+  root.Coach = { day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);

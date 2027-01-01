@@ -5,5 +5,8 @@
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
   "ai": { "binding": "AI" },
+  // Remembers when to send the morning message. Included in Cloudflare's free plan.
+  "durable_objects": { "bindings": [{ "name": "MORNING", "class_name": "Morning" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Morning"] }],
   "vars": { "ALLOWED_ORIGIN": "https://williamtingey.github.io" }
 }
