@@ -5,6 +5,8 @@
   const plus = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10), wd = d => new Date(d + 'T00:00Z').getUTCDay();
   const DO = /^(call|ring|buy|email|book|pay|send|check|confirm|sort|get|grab|pick up|message|text|ask|renew|cancel|fix|clean|wash|submit|apply|finish|do|remember|remind|reply|order|return|print|sign|update|find|look|organi[sz]e|pack|charge|drop|post|write|read|tell|make|set up|follow up)\b/i;
   const PM = /\b(dinner|drinks|movie|gig|concert|date|tonight|party|pub|evening|night|bbq)\b/i, AM = /\b(breakfast|brekkie|morning|sunrise|parkrun)\b/i, AWAY = /\b(away|trip|holiday|camping|roadie|road trip|festival)\b/i;
+  const ATE = /^(?:i )?(?:just )?(?:ate|had|drank|eating|having)\s+(?:an?\s+|some\s+|my\s+)?|^(?:breakfast|brekkie|lunch|dinner|snack)\s*[:,-]\s*/i;
+  const FOOD = /\b(eggs?|toast|toastie|sandwich|wrap|burger|pizza|pasta|noodles?|ramen|pho|laksa|curry|rice|sushi|poke|salad|soup|steak|chicken|beef|lamb|pork|bacon|ham|salmon|tuna|fish|prawns?|kebab|tacos?|burrito|nachos|chips|fries|kumara|potato(?:es)?|avo|avocado|oats|porridge|muesli|granola|cereal|weet-?bix|yogh?urt|cheese|milk|smoothie|shake|protein bar|whey|banana|apple|orange|berries|mango|grapes|fruit|nuts|almonds|peanut butter|bread|bagel|croissant|muffin|cake|cookies?|biscuits?|chocolate|ice cream|gelato|lollies|donut|pie|sausage roll|dumplings?|bao|bibimbap|schnitzel|schnitty|parmi|parma|lasagne|stir ?fry|hummus|tofu|lentils|beans|coffee|latte|flat white|cappuccino|mocha|long black|tea|chai|juice|coke|soft drink|beers?|wine|cider|gatorade|powerade|up ?& ?go|gel|acai)\b/i;
   const ok = (y, m, d) => { const t = new Date(Date.UTC(y, m, d)); return t.getUTCMonth() === m && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
   const near = (m, d, today) => { const y = +today.slice(0, 4), a = ok(y, m, d); return a && a >= today ? a : ok(y + 1, m, d); }; // the next time that date comes round
   function parseQuick(text, today) {
@@ -34,6 +36,7 @@
       || (d && T(/\u0001 *(\d{1,2})(?= *(?:\u0002|$|with |at |in ))/i, m => (time = guess(m[1], 0))));
     let t = s.replace(/[\u0001\u0002]tonight|[\u0001\u0002]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:remind me to|remember to|i need to|need to|add|todo:?)\s+/i, '').replace(/\s+(?:on|at|from|by|this|in)$/i, '').replace(/^[,.\s-]+|[,\s-]+$/g, '').trim();
     if (!t) t = text.trim(); t = (t[0].toUpperCase() + t.slice(1)).slice(0, 80);
+    if (!time && !d && !DO.test(t) && (ATE.test(text.trim()) || FOOD.test(t) && !/\bwith [A-Z]/.test(t))) { t = text.trim().replace(ATE, '') || t; return { kind: 'food', t: (t[0].toUpperCase() + t.slice(1)).slice(0, 120), d: null, ed: null, time: null, end: null }; }
     const todo = DO.test(t) || !(time || ed || d && AWAY.test(text));
     return { kind: todo ? 'todo' : 'event', t, d: d || (time || !todo ? today : null), ed, time, end };
   }

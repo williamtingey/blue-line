@@ -3,6 +3,7 @@
 Training and food tracker PWA. Plain HTML, CSS and JavaScript, no build step.
 
 - `app.js`: app and starting goals (`seed()`), weekly challenges (`CHALLENGES`)
+- `quick.js`: works out whether what you typed is food, a plan or a to-do
 - `gym.js`: workout logger, routines, rest timer, history
 - `strong.js`: reads and writes Strong's CSV layout
 - `coach.js`: rules for today's call (the AI explains it, never overrides it)

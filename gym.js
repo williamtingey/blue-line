@@ -79,7 +79,7 @@ function gymView() {
   if (A()) return logView();
   const { ready } = todayCall(), pick = todayCall().gym, hist = byNewest(), groups = ['Push', 'Pull', 'Legs'].filter(lastOf);
   const g = pick?.group || groups.sort((a, b) => lastOf(a).key < lastOf(b).key ? -1 : 1)[0], done = gymToday();
-  let h = `<h1>Gym</h1>`;
+  let h = trainTop('gym');
   if (g) h += `<section class="gym"><p style="font-weight:600">${done ? 'Next time' : ready.level === 'tired' ? 'You look tired, so this can wait' : 'Up next'}</p><h2>${dayName(g)}</h2><p style="margin:8px 0 18px;font-weight:500">${Object.keys(lastOf(g).ex).slice(0, 4).map(esc).join(', ')}</p><button data-a="startGroup" data-g="${g}">Start ${dayName(g).toLowerCase()}</button></section>`;
   h += `<div class="btns" style="margin:0 0 6px"><button class="main" data-a="startEmpty">Start empty workout</button></div>`;
   h += ptCard() + `<h2>Routines</h2>` + (S.routines || []).map(r => `<div class="card"><div class="row"><div><h3>${esc(r.name)}</h3><p class="mute">${esc(r.ex.map(x => x.n).join(', ')) || 'No exercises yet'}</p></div><button data-a="startRoutine" data-id="${r.id}">Start</button></div><button class="text" data-a="editRoutine" data-id="${r.id}">Edit</button></div>`).join('') + `<button data-a="newRoutine">New routine</button>`;
