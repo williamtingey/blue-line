@@ -36,7 +36,9 @@
       const e1 = reps === 1 ? kg : kg * (1 + reps / 30); // Epley estimated one-rep max
       const ex = out.get(when).ex, name = r[E].trim(), cur = ex[name];
       const set = [Math.round(kg * 10) / 10, reps, Math.round(e1 * 10) / 10];
-      if (!cur || set[2] > cur[2] || (set[2] === cur[2] && reps > cur[1])) ex[name] = set;
+      // On assisted lifts the weight is help, so the best set is the one with the least of it.
+      const gain = /assisted/i.test(name) ? (cur ? cur[0] - set[0] : 1) : (cur ? set[2] - cur[2] : 1);
+      if (gain > 0 || (gain === 0 && reps > cur[1])) ex[name] = set;
     }
     return [...out.values()];
   }

@@ -130,15 +130,19 @@ const views = {
     h += S.habits.map(x => `<div class="card"><h3>${esc(x.name)}</h3><p class="mute">Days a week</p>${bars(wk, wk.map(w => habitWeek(x, w)), x.freq, x.name)}</div>`).join('');
     const cd = Object.values(S.challenges).filter(c => c.done);
     h += `<div class="card"><h3>Challenges</h3><p class="mute num">${cd.length} done, ${cd.filter(c => c.done === 'full').length} of them bold</p></div>`;
-    const count = {}; S.workouts.forEach(w => Object.entries(w.ex).forEach(([n, s]) => { if (s[0] > 0) count[n] = (count[n] || 0) + 1; }));
+    const count = {}; S.workouts.forEach(w => Object.entries(w.ex).forEach(([n, s]) => { count[n] = (count[n] || 0) + 1; }));
     const names = Object.keys(count).filter(n => count[n] > 1).sort((a, b) => count[b] - count[a]);
     h += `<h2>Lifts</h2>`;
     if (names.length) {
       if (!names.includes(lift)) lift = names[0];
-      const pts = S.workouts.filter(w => w.ex[lift]?.[0] > 0).sort((a, b) => a.key < b.key ? -1 : 1).map(w => [w.date, w.ex[lift][2], w.ex[lift]]);
-      const best = pts.reduce((a, b) => b[1] > a[1] ? b : a);
+      const all = S.workouts.filter(w => w.ex[lift]).sort((a, b) => a.key < b.key ? -1 : 1);
+      const help = /assisted/i.test(lift), body = !help && all.filter(w => !w.ex[lift][0]).length > all.length / 2;
+      const pts = all.filter(w => help || body || w.ex[lift][0] > 0).map(w => { const x = w.ex[lift]; return [w.date, help ? x[0] : body ? x[1] : x[2], x]; });
+      const best = pts.reduce((a, b) => (help ? b[1] < a[1] || (b[1] === a[1] && b[2][1] > a[2][1]) : b[1] > a[1]) ? b : a), when = `${nice(best[0])} ${best[0].slice(0, 4)}`;
+      const text = help ? `Least assistance: ${fmt(best[1])} kg for ${best[2][1]} reps, ${when}. Lower is better.`
+        : body ? `Best set: ${best[1]} reps, ${when}` : `Best estimated 1-rep max: ${fmt(best[1])} kg (${fmt(best[2][0])} kg x ${best[2][1]}, ${when})`;
       h += `<div class="card"><label class="f" style="margin:0">Exercise<select id="lift">${names.map(n => `<option ${n === lift ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-        <p class="mute num" style="margin-top:12px">Best estimated 1-rep max: ${fmt(best[1])} kg (${fmt(best[2][0])} kg x ${best[2][1]}, ${nice(best[0])} ${best[0].slice(0, 4)})</p>${line(pts)}</div>`;
+        <p class="mute num" style="margin-top:12px">${text}</p>${line(pts, help ? 'kg of assistance' : body ? 'reps' : 'kg estimated one-rep max')}</div>`;
     } else h += `<p class="mute">Import your Strong history in Data to see your lifts.</p>`;
     if (S.logs.length) h += `<h2>Recent logs</h2>` + [...S.logs].sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15).map(l => { const x = S.targets.find(y => y.id === l.t); return x ? `<div class="card row"><div><h3 class="num">${fmt(l.v)} ${esc(x.unit)}</h3><p class="mute">${esc(x.name)}, ${nice(l.date)}</p></div><button data-a="delLog" data-id="${l.id}">Delete</button></div>` : ''; }).join('');
     return h;
@@ -162,10 +166,10 @@ function bars(wk, v, goal, name) {
     <line x1="0" x2="300" y1="${H}" y2="${H}" stroke="var(--rule)"/><line x1="0" x2="300" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--mute)" stroke-dasharray="4 4"/>
     <text x="305" y="${y(goal) + 4}">${fmt(goal)}</text><text x="0" y="128">${nice(wk[0]).replace(/^\w+,? /, '')}</text><text x="300" y="128" text-anchor="end">This week</text></svg>`;
 }
-function line(p) {
+function line(p, unit) {
   const ys = p.map(q => q[1]), lo = Math.min(...ys), hi = Math.max(...ys), r = hi - lo || 1, a = p[0][0], sp = gap(a, p[p.length - 1][0]) || 1;
   const X = d => 4 + gap(a, d) / sp * 290, Y = n => 110 - (n - lo) / r * 96;
-  return `<svg viewBox="0 0 334 132" role="img" aria-label="Estimated one-rep max from ${fmt(ys[0])} to ${fmt(ys[ys.length - 1])} kg"><polyline fill="none" stroke="var(--line)" stroke-width="2.5" stroke-linejoin="round" points="${p.map(q => X(q[0]) + ',' + Y(q[1])).join(' ')}"/>
+  return `<svg viewBox="0 0 334 132" role="img" aria-label="From ${fmt(ys[0])} to ${fmt(ys[ys.length - 1])} ${unit}"><polyline fill="none" stroke="var(--line)" stroke-width="2.5" stroke-linejoin="round" points="${p.map(q => X(q[0]) + ',' + Y(q[1])).join(' ')}"/>
     <text x="301" y="${Y(hi) + 4}">${fmt(hi)}</text>${hi > lo ? `<text x="301" y="${Y(lo) + 4}">${fmt(lo)}</text>` : ''}<text x="0" y="128">${a.slice(0, 7)}</text><text x="294" y="128" text-anchor="end">${p[p.length - 1][0].slice(0, 7)}</text></svg>`;
 }
 function render() {
@@ -212,8 +216,9 @@ const acts = {
     form(h ? 'Edit habit' : 'New habit', [{ n: 'name', label: 'Habit', v: h?.name }, { n: 'freq', label: 'Days a week', type: 'number', step: 1, min: 1, max: 7, v: h?.freq || 7 }],
       o => { o.freq = +o.freq; h ? Object.assign(h, o) : S.habits.push({ id: uid(), days: {}, ...o }); commit(); }, h && (() => { drop(S.habits, h); commit(); })); },
   strong: () => pick('.csv,text/csv,text/plain', text => {
-    const have = new Set(S.workouts.map(w => w.key)), all = parseStrong(text), fresh = all.filter(w => !have.has(w.key));
-    S.workouts.push(...fresh); commit(); toast(fresh.length ? `Imported ${fresh.length} workouts` : all.length ? 'Nothing new to import' : 'No workouts found in that file');
+    const have = new Set(S.workouts.map(w => w.key)), all = parseStrong(text), fresh = all.filter(w => !have.has(w.key)), seen = new Set(all.map(w => w.key));
+    S.workouts = S.workouts.filter(w => !seen.has(w.key)).concat(all); // refresh known workouts, add new ones
+     commit(); toast(fresh.length ? `Imported ${fresh.length} workouts` : all.length ? 'Nothing new to import' : 'No workouts found in that file');
   }),
   backup: async () => {
     const name = `blue-line-backup-${today()}.json`, f = new File([JSON.stringify(S)], name, { type: 'application/json' });
