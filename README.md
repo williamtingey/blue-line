@@ -4,8 +4,9 @@ Goal tracker PWA. Plain HTML, CSS and JavaScript, no build step.
 
 - `app.js`: app and starting goals (`seed()`), weekly challenges (`CHALLENGES`)
 - `strong.js`: Strong CSV parser
+- `coach.js`: rules for today's call (the AI explains it, never overrides it)
 - `sw.js`: offline cache
-- `garmin-sync/`: Cloudflare Worker that holds your Garmin key (as a secret) and returns your runs to the app
+- `garmin-sync/`: Cloudflare Worker that holds your Garmin key (as a secret) and returns your runs and recovery data, and runs the AI coach on Workers AI
 
 Run locally: `python -m http.server`, then open http://localhost:8000
 

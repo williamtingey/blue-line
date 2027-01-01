@@ -129,7 +129,12 @@ async function sync(manual) {
       Object.assign(l, { gid: x.id, date: x.date, v: x.km, sec: x.sec, hr: x.hr });
       if (x.date >= S.start) hit.push(...tickDistances(x.km, x.date));
     }
-    G.last = began; delete G.err; saveG(); save();
+    try {
+      const o = await call('/recovery?date=' + today()); S.rec = { ...S.rec, ...o.days };
+      for (const d of Object.keys(S.rec)) if (d < add(today(), -60)) delete S.rec[d];
+      G.miss = o.missing?.length ? o.missing.join(', ') : ''; } catch (e) { G.miss = e.message; }
+    G.last = began; delete G.err; saveG(); save(); if (!$('#sheet').open) render();
+    await note(); saveG();
     if (!$('#sheet').open) render();
     if (manual || n) toast(hit.length ? `Milestone: ${hit.join(', ')}` : n ? `${n} new ${n === 1 ? 'run' : 'runs'} from Garmin` : 'Garmin is up to date');
   } catch (e) {
@@ -138,6 +143,46 @@ async function sync(manual) {
   } finally { syncing = false; }
 }
 const longest = x => { if (x.id !== 'run') return ''; const l = S.logs.filter(y => y.t === 'run').reduce((a, b) => !a || b.v > a.v ? b : a, null); return l ? ` Longest run: ${fmt(l.v)} km, ${nice(l.date)} ${l.date.slice(0, 4)}.` : ''; };
+/* ---- coach ---- */
+let chat = [], thinking = false;
+async function call(path, body) {
+  const res = await fetch(G.url + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + G.code, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  const o = await res.json().catch(() => ({})); if (!res.ok) throw new Error(o.error || 'Your Garmin sync needs updating.'); return o;
+}
+function todayCall() {
+  const t = today(), mon = monday(t), x = S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }, pl = planned(x, mon), rs = S.logs.filter(l => l.t === 'run');
+  const ready = Coach.readiness(S.rec, t), km = d => rs.filter(l => l.date === d).reduce((a, l) => a + l.v, 0);
+  const paces = rs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
+  return { ready, s: Coach.session(ready.level, { goal: goalFor(x, mon), done: weekTotal('run', mon), long: pl?.[1] || 0, longDone: !!pl?.[1] && longIn(mon) >= pl[1], dow: gap(mon, t), ranToday: km(t) > 0, yesterday: km(add(t, -1)), paces }) };
+}
+function facts() {
+  const t = today(), mon = monday(t), { ready, s } = todayCall(), x = S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }, pl = m => { const p = planned(x, m); return p ? { km: p[0], long_run_km: p[1] || 'none' } : { km: x.goal }; };
+  const race = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], rw = runWeeks();
+  return { today: nice(t), call: { recovery: ready.level, because: ready.why, do_today: s.title, detail: s.text, max_km_today: s.km },
+    last_7_nights: [...Array(7)].map((_, i) => add(t, -i)).filter(d => S.rec?.[d]).map(d => ({ date: d, sleep_score: S.rec[d].sleep, hours_slept: S.rec[d].hours, hrv: S.rec[d].hrv, resting_hr: S.rec[d].rhr })),
+    this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
+    recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), goal: race && { name: race.name, days_away: gap(t, race.date) } };
+}
+async function note() { // one AI update per day, refreshed when a new run or last night's sleep arrives
+  const last = S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1)[0], key = [today(), last?.gid || last?.id, S.rec?.[today()]?.sleep].join('|');
+  if (S.note?.key === key) return;
+  try { S.note = { key, date: today(), text: (await call('/coach', { facts: facts() })).text }; delete G.ai; save(); } catch (e) { G.ai = e.message; }
+}
+async function ask(q) {
+  if (!q || thinking) return; thinking = true; const history = chat.flatMap(c => c.a ? [{ role: 'user', content: c.q }, { role: 'assistant', content: c.a }] : []); const c = { q }; chat.push(c); render();
+  try { c.a = (await call('/coach', { facts: facts(), question: q, history })).text; } catch (e) { c.err = e instanceof TypeError ? 'Couldn\'t reach the coach. Check your connection.' : e.message; }
+  thinking = false; render();
+}
+function coachCard() {
+  if (!G.url) return '';
+  const { ready, s } = todayCall(), r = S.rec?.[today()] || {}, head = { good: 'You look recovered', ok: 'A little tired', tired: 'You look tired', unknown: 'No sleep data yet' }[ready.level];
+  const why = ready.level !== 'unknown' && ready.why.length ? ready.why.join(', ') : '', st = [['Sleep', r.sleep], ['Hours', r.hours], ['HRV', r.hrv], ['Resting HR', r.rhr]].filter(x => x[1]);
+  return `<section class="card coach"><p class="mute">${head}</p><p class="big">${esc(s.title)}</p><p>${why ? esc(why[0].toUpperCase() + why.slice(1)) + '. ' : ''}${esc(s.text)}</p>
+    ${st.length ? `<dl class="stats num">${st.map(x => `<div><dt>${x[0]}</dt><dd>${x[1]}</dd></div>`).join('')}</dl>` : ''}
+    ${S.note?.date === today() ? `<p class="note">${esc(S.note.text)}</p>` : G.ai ? `<p class="note mute">${esc(G.ai)}</p>` : ''}
+    ${chat.slice(-3).map(c => `<p class="you">${esc(c.q)}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${c.a ? esc(c.a) : c.err ? `<span style="color:var(--bad)">${esc(c.err)}</span>` : 'Thinking'}</p>`).join('')}
+    <form class="ask" id="askf"><input id="ask" maxlength="500" placeholder="Ask your coach" aria-label="Ask your coach" autocomplete="off" enterkeyhint="send"><button class="main" ${thinking ? 'disabled' : ''}>Ask</button></form></section>`;
+}
 const pace = l => { if (!l.sec || !l.v) return ''; const p = Math.round(l.sec / l.v); return `, ${Math.floor(p / 60)}:${String(p % 60).padStart(2, '0')} /km`; };
 
 /* ---- views ---- */
@@ -151,6 +196,7 @@ const views = {
       h += `<section class="race"><p class="num"><span class="big">${left}</span> ${left === 1 ? 'day' : 'days'} to ${esc(next.name)}</p>${track(next)}
         ${m ? `<p class="mute">Next: ${esc(m.name)}, by ${nice(m.date)}</p>` : ''}</section>`;
     }
+    h += coachCard();
     h += `<h2>This week</h2>` + (S.targets.map(x => {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), lr = pl?.[1] && longIn(mon) >= pl[1], rw = x.id === 'run' ? runWeeks() : [0];
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}</p>${pl?.[1] ? `<p class="mute num">Long run: ${fmt(pl[1])} km${lr ? ', done' : ''}</p>` : ''}${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div>
@@ -217,7 +263,7 @@ const views = {
 const DEPLOY = 'https://deploy.workers.cloudflare.com/?url=https://github.com/williamtingey/blue-line/tree/main/garmin-sync';
 function garminCard() {
   const n = S.logs.filter(l => l.gid).length;
-  if (G.url) return `<div class="card"><h3>Garmin</h3><p class="mute num">${n} runs synced${G.last ? ', last checked ' + nice(iso(new Date(G.last))) : ''}</p>${G.err ? `<p style="color:var(--bad)">${esc(G.err)}</p>` : ''}<div class="btns"><button class="main" data-a="sync">Sync now</button><button data-a="gUrl">Change address</button><button data-a="gCode">Copy sync code</button></div></div>`;
+  if (G.url) return `<div class="card"><h3>Garmin</h3><p class="mute num">${n} runs synced${G.last ? ', last checked ' + nice(iso(new Date(G.last))) : ''}</p>${G.miss ? `<p class="mute">Recovery data missing: ${esc(G.miss)}</p>` : ''}${G.err ? `<p style="color:var(--bad)">${esc(G.err)}</p>` : ''}<div class="btns"><button class="main" data-a="sync">Sync now</button><button data-a="gUrl">Change address</button><button data-a="gCode">Copy sync code</button></div></div>`;
   return `<div class="card"><h3>Garmin</h3><ol class="mute" style="padding-left:20px;margin:8px 0">
     <li>Create a key at <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect</a> and copy it. Garmin shows it once.</li>
     <li>Copy your sync code below.</li><li>Open <a href="${DEPLOY}" target="_blank" rel="noopener">Cloudflare</a>, paste in both, and deploy.</li><li>Paste the workers.dev address it gives you here.</li></ol>
@@ -242,8 +288,10 @@ function line(p, unit) {
     <text x="301" y="${Y(hi) + 4}">${fmt(hi)}</text>${hi > lo ? `<text x="301" y="${Y(lo) + 4}">${fmt(lo)}</text>` : ''}<text x="0" y="128">${a.slice(0, 7)}</text><text x="294" y="128" text-anchor="end">${p[p.length - 1][0].slice(0, 7)}</text></svg>`;
 }
 function render() {
+  const old = $('#ask'), typed = old?.value, focus = old && document.activeElement === old;
   $('#app').innerHTML = views[tab]();
   $('#tabs').innerHTML = ['today', 'goals', 'progress', 'data'].map(t => `<button data-a="tab" data-id="${t}" ${t === tab ? 'aria-current="page"' : ''}>${t[0].toUpperCase() + t.slice(1)}</button>`).join('');
+  const a = $('#ask'); if (a && typed) a.value = typed; if (a && focus) a.focus({ preventScroll: true });
 }
 const commit = () => { save(); render(); };
 
@@ -321,6 +369,7 @@ function pick(accept, fn) {
   f.click();
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) acts[b.dataset.a](b); });
+document.addEventListener('submit', e => { if (e.target.id !== 'askf') return; e.preventDefault(); const i = $('#ask'), q = i.value.trim(); i.value = ''; ask(q); });
 document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 let shown = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); if (!$('#sheet').open) render(); } sync(); });
