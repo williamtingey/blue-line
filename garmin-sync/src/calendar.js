@@ -1,4 +1,4 @@
-// Reads a private calendar link (iCal) and returns the next couple of weeks. Read-only: it can't change the calendar.
+// Reads a private calendar link (iCal) and returns the next six months. Read-only: it can't change the calendar.
 import { local, at } from './time.js';
 const DAY = 864e5, num = d => Date.parse(d + 'T00:00Z') / DAY, str = n => new Date(n * DAY).toISOString().slice(0, 10), WD = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'], dow = n => ((n + 3) % 7 + 7) % 7;
 export function goodLink(s) { // Google or iCloud only, so this can't be used to call other sites
@@ -71,10 +71,10 @@ export function events(ics, from, to, tz) {
       add(i);
     }
   }
-  return out.sort((x, y) => (x.d + (x.s || '')) < (y.d + (y.s || '')) ? -1 : 1).slice(0, 200);
+  return out.sort((x, y) => (x.d + (x.s || '')) < (y.d + (y.s || '')) ? -1 : 1).slice(0, 400);
 }
 export async function read(links, from, tz) {
-  const to = str(num(from) + 15), all = [];
+  const to = str(num(from) + 184), all = [];
   for (const u of links) {
     const r = await fetch(u, { redirect: 'manual', headers: { Accept: 'text/calendar' } });
     if (!r.ok) throw [502, r.status === 404 || r.status === 403 ? 'That calendar link doesn\'t work any more. Copy it again.' : `Your calendar didn't answer (${r.status}). Try again later.`];

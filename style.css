@@ -108,3 +108,4 @@ details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:
 .fh{position:relative;overflow:hidden;margin:-24px -22px 6px;padding:26px 26px 30px}.fh>*{position:relative}.fh>p:first-of-type{font-weight:600}.fh h2{margin:2px 0 0;font-size:2.2rem;line-height:1.05;letter-spacing:-.02em}.fh.run{background:#2440e0;color:#fff;min-height:340px}.fh>.art{position:absolute;left:0;bottom:-58px;width:100%;height:200px;margin:0}.fh .huge{font-family:var(--head);font-weight:800;line-height:.95;letter-spacing:-.045em;margin:6px 0 12px -3px;white-space:nowrap}.fh .say{font-size:1.1rem;font-weight:500}.fh.lift{background:#ff7452;color:#17172b;padding-bottom:24px}.fh.lift h2{font-size:3rem;font-weight:800;letter-spacing:-.035em}.fh.lift p+p,.fh.lift h2+p{margin-top:8px;font-weight:500}
 #sheet:has(.fh){padding-top:24px}
 .fh>.art{overflow:visible}
+.list .mo{border:0}.list .mo h2{margin:20px 0 4px}.list .mo+li{border-top:0}.list .mo:first-child h2{margin-top:0}
