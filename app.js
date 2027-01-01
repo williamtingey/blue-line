@@ -225,6 +225,48 @@ async function cloudList() {
     });
   } catch (e) { toast(e instanceof TypeError ? 'Couldn\'t connect. Try again.' : e.message); }
 }
+/* ---- training plan: what's next, then week by week ---- */
+let wkAt = 0, pick0 = {}; // weeks from now, and the sessions on screen so a tap can open them
+const planWeeks = () => Object.keys(S.plan || {}).sort(), lastWk = () => { const k = planWeeks(), now = monday(today()); return k.length && k[k.length - 1] > now ? gap(now, k[k.length - 1]) / 7 : 3; };
+const whenIs = d => { const n = gap(today(), d); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : nice(d); };
+const mm = s => { const m = Math.round(s / 300) * 5; return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+const runName = r => r.race ? 'Race day' : r.long ? 'Long run' : 'Easy run';
+function runSub(r) { return [`${fmt(r.km)} km`, r.pace && !r.race ? `${Coach.clock(r.pace)} /km or slower` : '', r.pace && !r.race ? `about ${mm(r.km * r.pace)}` : ''].filter(Boolean).join(', '); }
+function dayItems(r, d) { // what was done on this day, and what's still to do
+  const t = today(), out = S.logs.filter(l => l.t === 'run' && l.date === d).map(l => ({ k: 'run', t: `${fmt(l.v)} km run`, s: pace(l).slice(2), done: 1 }));
+  for (const w of S.workouts.filter(w => w.date === d)) out.push({ k: 'gym', t: titleOf(w), s: `${Object.keys(w.ex).length} exercises`, done: 1 });
+  for (const l of S.logs.filter(l => l.t === 'gym' && l.date === d)) out.push({ k: 'gym', t: 'Gym', done: 1 });
+  if (d >= t && r) { const away = r.away ? 'Optional, you\'re away. ' : ''; if (r.km) out.push({ k: r.long ? 'long' : 'run', t: runName(r), s: away + runSub(r), open: 'run' }); if (r.gym) out.push({ k: 'gym', t: r.gym, s: away + (r.g.lifts?.length ? r.g.lifts.slice(0, 2).map(l => l.name.replace(/ \(.*/, '')).join(', ') + (r.g.lifts.length > 2 ? ` and ${r.g.lifts.length - 2} more` : '') : ''), open: 'gym' }); }
+  if (!out.length) out.push({ k: 'rest', t: d < t ? 'Nothing logged' : 'Rest' });
+  return out;
+}
+function planTop() {
+  const t = today(), now = monday(t); wkAt = Math.max(-8, Math.min(wkAt, lastWk()));
+  const mon = add(now, wkAt * 7), all = Coach.project(inputs(), add(mon, 6) > add(t, 7) ? add(mon, 6) : add(t, 7)), by = Object.fromEntries(all.map(r => [r.d, r])); pick0 = by;
+  const nx = all.find(r => r.km || r.gym), ks = planWeeks(), at = ks.indexOf(mon), goal = goalFor(runT(), mon), ran = weekTotal('run', mon), x = S.targets.find(y => y.id === 'gym');
+  let h = '';
+  if (nx) h += `<section class="next" ><p>Next up: ${whenIs(nx.d).toLowerCase() === 'today' ? 'today' : whenIs(nx.d)}</p>${nx.km ? `<h2>${runName(nx)}, ${fmt(nx.km)} km</h2><p class="num">${nx.pace && !nx.race ? `${Coach.clock(nx.pace)} /km or slower, about ${mm(nx.km * nx.pace)}` : 'At a pace where you can chat'}</p>${nx.gym ? `<p style="margin-top:4px">Then ${esc(nx.gym.toLowerCase())}</p>` : ''}` : `<h2>${esc(nx.gym)}</h2>${nx.g.lifts?.length ? `<p>${nx.g.lifts.length} exercises from last time</p>` : ''}`}<button data-a="sess" data-d="${nx.d}" data-k="${nx.km ? 'run' : 'gym'}">See what to do</button></section>`;
+  const km = all.filter(r => r.d >= mon && r.d <= add(mon, 6)).reduce((a, r) => a + r.km, 0), ev = d => Coach.onDay(G.cal?.events, d);
+  h += `<section class="card wkc"><div class="wkh"><button class="icon" data-a="wk" data-v="-1" aria-label="Week before" ${wkAt <= -8 ? 'disabled' : ''}>${icon('back')}</button><div><h3>${at >= 0 ? `Week ${at + 1} of ${ks.length}` : wkAt === 0 ? 'This week' : wkAt < 0 ? `${-wkAt} ${wkAt === -1 ? 'week' : 'weeks'} ago` : 'Coming up'}</h3><p class="mute num">${nice(mon).replace(/^\w+,? /, '')} to ${nice(add(mon, 6)).replace(/^\w+,? /, '')}</p></div><button class="icon" data-a="wk" data-v="1" aria-label="Week after" ${wkAt >= lastWk() ? 'disabled' : ''}>${icon('next')}</button></div>
+    <p class="num wks">${wkAt <= 0 ? `${fmt(ran)} of ${fmt(goal)} km` : `${fmt(km)} km`}${x ? `, ${wkAt <= 0 ? `${weekTotal('gym', mon)} of ${x.goal}` : all.filter(r => r.d >= mon && r.d <= add(mon, 6) && r.gym).length} gym` : ''}</p>${wkAt <= 0 ? `<div class="bar ${ran >= goal ? 'ok' : ''}"><i style="width:${Math.min(100, ran / goal * 100)}%"></i></div>` : ''}
+    <ul class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = add(mon, i), its = dayItems(by[d], d); return `<li class="${d === t ? 'now' : ''}"><div class="dd"><span>${'Mon Tue Wed Thu Fri Sat Sun'.split(' ')[i]}</span><b class="num">${D(d).getDate()}</b></div><div class="its">${its.map(q => q.open ? `<button class="it ${q.k}" data-a="sess" data-d="${d}" data-k="${q.open}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${icon('next')}</button>` : `<div class="it ${q.k} ${q.done ? 'done' : ''}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${q.done ? icon('ok') : ''}</div>`).join('')}${ev(d).slice(0, 3).map(e => `<p class="mute dev">${evTime(e, d)}: ${esc(e.t)}</p>`).join('')}</div></li>`; }).join('')}</ul>
+    <div class="btns">${wkAt ? '<button data-a="wk" data-v="0">Back to this week</button>' : ''}${S.plan?.[mon] ? `<button class="text" data-a="editWeek" data-id="${mon}">Change this week's distance</button>` : ''}</div></section>`;
+  if (ks.length > 3) { const w = 320 / ks.length, top = Math.max(...ks.map(k => S.plan[k][0]));
+    h += `<section class="card"><h3>The whole plan</h3><p class="mute">Each bar is a week. Tap one to see it.</p><svg class="chart" viewBox="0 0 320 96" role="img" aria-label="Weekly distance from ${fmt(S.plan[ks[0]][0])} km to a peak of ${fmt(top)} km">${ks.map((k, i) => { const H = S.plan[k][0] / top * 74, L = (S.plan[k][1] || 0) / top * 74; return `<g opacity="${k < now ? .4 : 1}"><rect x="${i * w + 1}" y="${78 - H}" width="${w - 2}" height="${H}" rx="2" fill="var(${k === mon ? '--line' : '--rule'})"/>${L ? `<rect x="${i * w + 1}" y="${78 - L}" width="${w - 2}" height="${L}" rx="2" fill="var(${k === mon ? '--line' : '--mute'})" opacity=".55"/>` : ''}</g><rect class="hit" x="${i * w}" y="0" width="${w}" height="80" data-a="wkTo" data-d="${k}"/>`; }).join('')}<text x="0" y="93">${nice(ks[0]).replace(/^\w+,? /, '')}</text><text x="320" y="93" text-anchor="end">Race week</text></svg><p class="mute">Darker part: the long run. Biggest week: ${fmt(top)} km.</p></section>`; }
+  else if (raceGoal()) h += `<section class="card"><h3>No marathon plan yet</h3><p class="mute">Build one from your recent runs to ${esc(raceGoal().name)}. It gets a bit longer most weeks, with easier weeks and a taper before the race.</p><div class="btns"><button class="main" data-a="build">Build my plan</button></div></section>`;
+  return h;
+}
+const raceGoal = () => S.goals.filter(g => g.date > add(today(), 56) && /marathon/i.test(g.name)).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+function sessSheet(r, k) {
+  const d = $('#sheet'), isToday = r.d === today(); let h = `<p class="mute">${whenIs(r.d)}${r.away ? '. Optional, you\'re away' : ''}</p>`;
+  if (k === 'run') {
+    const first = s => s.match(/^.*?[.](?= |$)/)?.[0] || s;
+    h += `<h2 class="tipt" style="margin:2px 0 14px">${runName(r)}</h2><dl class="stats num"><div><dt>Distance</dt><dd>${fmt(r.km)} km</dd></div>${r.pace && !r.race ? `<div><dt>Pace</dt><dd>${Coach.clock(r.pace)}</dd></div><div><dt>Time</dt><dd>${mm(r.km * r.pace)}</dd></div>` : ''}</dl><ol class="stp">${Coach.steps(r).map(s => `<li><b>${s[0]}</b><span>${s[1]}</span></li>`).join('')}</ol>
+      <p style="margin-top:14px">${r.race ? esc(r.text) : 'You should be able to talk in full sentences the whole way. If you can\'t, slow down. Slower is always fine.'}</p><p class="mute" style="margin-top:10px">Record it on your Garmin and it ticks itself off when it syncs.</p>`;
+  } else h += `<h2 class="tipt" style="margin:2px 0 10px">${esc(r.gym)}</h2>${r.g.light ? '<p>Go a bit lighter than usual.</p>' : ''}${r.g.lifts?.length ? `<ul class="ms">${r.g.lifts.map(l => `<li class="row" style="padding:11px 0"><span>${esc(l.name)}</span><b class="num">${esc(l.best)}</b></li>`).join('')}</ul><p class="mute">Best sets from ${nice(r.g.date)}. Try for one more rep or a little more weight.</p>` : '<p class="mute">Pick a routine on the Gym tab, or start an empty workout.</p>'}`;
+  d.innerHTML = h + `<div class="btns">${k === 'gym' && isToday ? `<button class="main" id="gogym">Start workout</button>` : ''}<button id="no">Close</button></div>`;
+  d.showModal(); d.scrollTop = 0; $('#no').onclick = () => d.close(); if ($('#gogym')) $('#gogym').onclick = () => { d.close(); acts[r.g.group ? 'startGroup' : 'startEmpty']({ dataset: { g: r.g.group || '' } }); };
+}
 /* ---- weekly review ---- */
 const lastWeek = () => Coach.week({ ...inputs(), mon: add(monday(today()), -7), food: Object.fromEntries(Object.keys(S.food || {}).map(d => [d, eaten(d)])), weight: S.weight, stepGoal: stepGoal() });
 let writing = false;
@@ -351,7 +393,7 @@ const pace = l => { if (!l.sec || !l.v) return ''; const p = Math.round(l.sec / 
 
 /* ---- views ---- */
 const ICON = { today: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', food: '<path d="M4 11h16a8 8 0 0 1-16 0zM9 21h6M9 7V4M14 7V4"/>', coach: '<path d="M4 5h16v11h-9l-4.5 4v-4H4z"/>', plan: '<path d="M6 21V4h12l-3 4.5 3 4.5H6"/>', gym: '<path d="M3 10v4M6.5 7v10M17.5 7v10M21 10v4M6.5 12h11"/>',
-  gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>', plus: '<path d="M12 5v14M5 12h14"/>', go: '<path d="M5 12h14M13 6l6 6-6 6"/>', camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.4"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', warn: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>' };
+  gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>', plus: '<path d="M12 5v14M5 12h14"/>', go: '<path d="M5 12h14M13 6l6 6-6 6"/>', back: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>', ok: '<path d="M5 13l5 5 9-11"/>', camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.4"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', warn: '<path d="M12 4l9 16H3zM12 10v4M12 17v.1"/>' };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const ART = {
   run: '<circle cx="292" cy="58" r="46" fill="#ffc93c"/><path d="M0 210V108C66 70 124 124 190 94 250 66 300 46 362 74V210z" fill="#3e5bf2"/><path d="M0 210V162C80 126 150 176 220 148 280 124 320 124 362 136V210z" fill="#1b2fb0"/>',
@@ -377,6 +419,7 @@ const views = {
     else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p>${!ran && !lifted && stepWeek().now && stepWeek().now < stepGoal() ? `<p class="say num" style="margin-top:10px">${big(stepWeek().now)} steps so far. A walk would be good.</p>` : ''}</section>`;
     h += todayEvents(s, gym);
     if (D(t).getDay() === 0) h += `<button class="eat look" data-a="tab" data-id="ahead"><span>Your week ahead</span><b>${icon('go')}</b></button>`;
+    const tm = Coach.project(inputs(), add(t, 1))[1]; h += `<button class="eat look" data-a="tab" data-id="plan"><span><small class="mute">Tomorrow</small><br>${esc([tm.km ? `${runName(tm)}, ${fmt(tm.km)} km` : '', tm.gym].filter(Boolean).join(' and ') || 'Rest day')}</span><b>${icon('go')}</b></button>`;
     const k = eaten(t), lw = add(monday(t), -7); if (S.weekSeen !== lw && lastWeek().any) h += `<button class="eat look" data-a="tab" data-id="week"><span>Your review of last week is ready</span><b>${icon('go')}</b></button>`;
     return h + `<button class="eat" data-a="tab" data-id="food"><span class="num">${k ? `${big(k)} kcal so far` : 'What have you eaten?'}</span><b>${icon('plus')}</b></button>`;
   },
@@ -431,7 +474,7 @@ const views = {
     const t = today(), mon = monday(t), ch = challenge(), next = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0];
     let h = `<h1>Plan</h1><div class="seg" role="group" aria-label="View"><button data-a="tab" data-id="plan" aria-pressed="true">Plan</button><button data-a="tab" data-id="progress" aria-pressed="false">Progress</button></div>`;
     if (next) { const left = gap(t, next.date); h += `<section class="card race"><p class="num"><span class="big">${left}</span> ${left === 1 ? 'day' : 'days'} to ${esc(next.name)}</p>${track(next)}</section>`; }
-    h += `<button class="eat look" data-a="tab" data-id="ahead"><span>Your next 7 days</span><b>${icon('go')}</b></button><h2>This week</h2>` + S.targets.map(x => {
+    h = h.replace('</div>', '</div>' + planTop()) + `<h2>Weekly totals</h2>` + S.targets.map(x => {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), rw = x.id === 'run' ? runWeeks() : [0];
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}${pl?.[1] ? `. Long run ${fmt(pl[1])} km${longIn(mon) >= pl[1] ? ', done' : ''}` : ''}</p>${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div><button data-a="log" data-id="${x.id}" aria-label="Log ${esc(x.name)}">Log</button></div><div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div>`;
     }).join('');
@@ -443,11 +486,6 @@ const views = {
       <ul class="ms">${[...g.ms].sort((a, b) => a.date < b.date ? -1 : 1).map(m => `<li class="row"><label><input type="checkbox" data-a="ms" data-g="${g.id}" data-id="${m.id}" ${m.done ? 'checked' : ''}><span><span class="${m.done ? 'ok' : ''}">${esc(m.name)}</span><br><span class="mute">${m.done ? 'Done ' + nice(m.done) : (m.date < today() ? 'Was due ' : 'By ') + nice(m.date)}</span></span></label><button class="text" data-a="editMs" data-g="${g.id}" data-id="${m.id}" aria-label="Edit ${esc(m.name)}">Edit</button></li>`).join('')}</ul>
       <button class="text" data-a="editMs" data-g="${g.id}">Add milestone</button></section>`).join('') + `<button data-a="editGoal">Add long-term goal</button>`;
     h += `<h2>Weekly targets</h2>` + S.targets.map(x => `<div class="card row"><div><h3>${esc(x.name)}</h3><p class="mute num">${x.id === 'run' && S.plan ? 'Set by your plan, then ' : ''}${fmt(x.goal)} ${esc(x.unit)} a week</p></div><button data-a="editTarget" data-id="${x.id}">Edit</button></div>`).join('') + `<button data-a="editTarget">Add weekly target</button>`;
-    if (S.plan) {
-      const now = monday(today()), ws = Object.keys(S.plan).filter(w => w >= now).sort();
-      const li = w => `<li class="row" style="padding:8px 0"><div><span class="num">${fmt(S.plan[w][0])} km${S.plan[w][1] ? `, long run ${fmt(S.plan[w][1])} km` : ''}</span><br><span class="mute">${w === now ? 'This week' : 'Week of ' + nice(w).replace(/^\w+,? /, '')}</span></div><button class="text" data-a="editWeek" data-id="${w}" aria-label="Edit week of ${nice(w)}">Edit</button></li>`;
-      h += `<h2>Running plan</h2><div class="card"><ul class="ms" style="margin:0">${ws.slice(0, 4).map(li).join('')}</ul>${ws.length > 4 ? `<details><summary style="padding:12px 0;cursor:pointer;color:var(--line)">See the other ${ws.length - 4} weeks</summary><ul class="ms" style="margin:0">${ws.slice(4).map(li).join('')}</ul></details>` : ''}</div>`;
-    }
     return h + `<h2>Habits</h2>` + S.habits.map(x => { const [n, u] = streak(x);
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${habitWeek(x, mon)} of ${x.freq} days${n ? `, ${n}-${u} streak` : ''}</p></div><button data-a="editHabit" data-id="${x.id}">Edit</button></div>
         <div class="week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = add(mon, i), on = !!x.days[d]; return `<button class="${on ? 'on' : ''} ${d === t ? 'today' : ''}" data-a="habit" data-id="${x.id}" data-d="${d}" aria-pressed="${on}" ${d > t ? 'disabled' : ''} aria-label="${nice(d)}">${'MTWTFSS'[i]}<br>${D(d).getDate()}</button>`; }).join('')}</div></div>`; }).join('') + `<button data-a="editHabit">Add habit</button>`;
@@ -543,7 +581,12 @@ const drop = (arr, x) => arr.splice(arr.indexOf(x), 1);
 
 const acts = {
   ...gymActs,
-  tab: b => go(b.dataset.id),
+  tab: b => { wkAt = 0; go(b.dataset.id); },
+  wk: b => { const v = +b.dataset.v; wkAt = v ? wkAt + v : 0; render(); }, wkTo: b => { wkAt = gap(monday(today()), b.dataset.d) / 7; render(); $('.wkc')?.scrollIntoView({ block: 'start' }); },
+  sess: b => { const r = pick0[b.dataset.d]; if (r) sessSheet(r, b.dataset.k); },
+  build: () => { const g = raceGoal(), now = monday(today()), wks = [1, 2, 3, 4].map(i => weekTotal('run', add(now, -7 * i))), rs = S.logs.filter(l => l.t === 'run' && l.date > add(today(), -42)).map(l => l.v);
+    const p = Coach.makePlan({ from: gap(now, today()) > 2 ? add(now, 7) : now, race: g.date, km: /half/i.test(g.name) ? 21.1 : 42.2, week: Math.max(runT().goal, wks.reduce((a, b) => a + b) / 4), long: Math.max(6, ...rs) });
+    if (!p) { toast('There isn\'t enough time to build up safely for that race'); return; } S.plan = p; commit(); toast('Your plan is ready'); },
   mSet: () => form('Morning message', [{ n: 'time', label: 'Time', type: 'time', v: G.morning || '07:00' }], o => setMorning(o.time)),
   mTest: () => setMorning(G.morning, true),
   mOff: async () => { try { const sub = await phoneSub(); await call('/morning', { off: true, endpoint: sub?.endpoint }); delete G.morning; delete G.mstop; sentPlan = ''; saveG(); render(); toast('Turned off'); } catch { toast('Couldn\'t connect. Try again.'); } },

@@ -15,10 +15,11 @@
     if (!n && r.sleep == null && r.hours == null) return { level: 'unknown', why: [] }; // never call it a good night without sleep data
     return { level: n >= 2 ? 'tired' : n ? 'ok' : 'good', why };
   }
+  const easyPace = paces => { const p = [...paces].sort((a, b) => a - b), mid = p.length ? p[p.length >> 1] : null; return mid ? Math.round((mid + 20) / 5) * 5 : null; };
   // w: { goal, done, long, longDone, dow (0 = Monday), ranToday, yesterday (km), paces (sec per km, recent runs) }
   function session(level, w) {
     const left = w.goal - w.done, days = 7 - w.dow, longLeft = w.long && !w.longDone ? w.long : 0;
-    const p = [...w.paces].sort((a, b) => a - b), mid = p.length ? p[p.length >> 1] : null, easy = mid ? Math.round((mid + 20) / 5) * 5 : null;
+    const easy = easyPace(w.paces);
     const pace = easy ? `around ${clock(easy)} /km or slower` : 'at a pace where you can chat';
     if (w.ranToday) return { title: 'Today\'s run is done', text: 'Eat, drink and take it easy for the rest of the day.', km: 0 };
     if (left < 1 && !longLeft) return { title: 'Rest day', text: 'You\'ve hit this week\'s distance. Gym or a walk is fine.', km: 0 };
@@ -143,15 +144,46 @@
     if (!race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
     if (s.km && away(x.events, t)) s.text += ' You\'re away, so it\'s optional.';
     const g = x.gymGoal == null ? null : gym({ day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
+    s.pace = easyPace(paces); s.race = race && /^Long/.test(s.title);
     return { ready, s, gym: g };
   }
-  // The next 7 days, worked out by running each day's rules in turn as if the days before went to plan.
-  function ahead(x) {
-    const runs = [...x.runs], g = [...x.gym], out = [], did = (d, c) => { if (c.s.km) runs.push({ date: d, v: c.s.km }); if (c.gym) g.unshift({ date: d, group: c.gym.group || null, n: 1 }); };
-    did(x.day, day(x));
-    for (let i = 1; i <= 7; i++) { const d = plus(x.day, i), c = day({ ...x, day: d, runs, gym: g }); did(d, c); out.push({ d, km: c.s.km, long: /^Long/.test(c.s.title), gym: c.gym?.title || '', away: away(x.events, d), events: onDay(x.events, d) }); }
-    const long = out.find(r => r.long);
+  // Every day from today to `until`, worked out by running each day's rules in turn as if the days before went to plan.
+  function project(x, until) {
+    const runs = [...x.runs], g = [...x.gym], out = [];
+    for (let d = x.day; d <= until; d = plus(d, 1)) {
+      const c = day({ ...x, day: d, runs, gym: g });
+      if (c.s.km) runs.push({ date: d, v: c.s.km }); if (c.gym) g.unshift({ date: d, group: c.gym.group || null, n: 1 });
+      out.push({ d, km: c.s.km, long: /^Long/.test(c.s.title), race: c.s.race, pace: c.s.pace, text: c.s.text, gym: c.gym?.title || '', g: c.gym, away: away(x.events, d), events: onDay(x.events, d) });
+    }
+    return out;
+  }
+  function ahead(x) { // the next 7 days
+    const out = project(x, plus(x.day, 7)).slice(1), long = out.find(r => r.long);
     return { days: out, off: out.filter(r => r.away).length, km: Math.round(sum(out.map(r => r.km)) * 10) / 10, gym: out.filter(r => r.gym).length, long: long && { km: long.km, day: DAYS[dow(long.d)] } };
+  }
+  // What to do in one run, step by step.
+  function steps(r) {
+    const at = r.pace ? `${clock(r.pace)} /km or slower` : 'at a pace where you can chat', n = km => String(half(km)), mins = r.pace ? r.km * r.pace / 60 : r.km * 6.5;
+    if (r.race) return [['Warm up', 'Walk and stretch for 10 minutes'], ['First 10 km', 'Hold back. It should feel too easy'], ['10 to 32 km', 'Settle in. Eat and drink at every chance you planned'], ['Last 10 km', 'Walk the drink stations if you need to, then run again']];
+    const out = [['Warm up', '5 minutes of brisk walking']];
+    if (r.long && r.km >= 8) out.push([`First ${n(r.km * 0.2)} km`, `Slower than ${r.pace ? clock(r.pace) + ' /km' : 'your easy pace'}, to settle in`], [`Next ${n(r.km - half(r.km * 0.2))} km`, at]); else out.push([`Run ${n(r.km)} km`, at]);
+    out.push(['Cool down', '5 minutes of walking']);
+    if (mins >= 75) out.push(['Bring', mins >= 90 ? 'Water, and a gel or some lollies every 30 to 40 minutes' : 'Water']);
+    return out;
+  }
+  // A plan from now to race day: longer most weeks, an easier week every fourth, and 3 weeks of tapering.
+  // Returns { monday: [km, long] }, or null if there isn't enough time to build up safely.
+  function makePlan(x) { // x: { from (a Monday), race (date), km (race distance), week (recent weekly km), long (recent longest run) }
+    const end = plus(x.race, -dow(x.race)), N = Math.round((Date.parse(end) - Date.parse(x.from)) / 6048e5) + 1, full = x.km > 30, peak = full ? 32 : 18, r = n => Math.round(n);
+    const start = Math.max(5, Math.min(x.long * 0.9, x.week * 0.6, peak * 0.7)), build = N - 3; if (build < 6 || (peak - start) / build > 2) return null;
+    const plan = {};
+    for (let i = 0; i < N; i++) {
+      const up = start + (peak - start) * Math.min(1, i / (build - 1)), left = N - 1 - i;
+      let long = left === 0 ? x.km : left === 1 ? peak * 0.4 : left === 2 ? peak * 0.65 : up, easyWeek = left > 3 && i % 4 === 3; if (easyWeek) long *= 0.7;
+      const rest = left === 0 ? 8 : Math.max(6, Math.min(full ? 20 : 16, Math.max(x.week - start, 6) + up * 0.35)) * (easyWeek || left < 3 ? 0.75 : 1);
+      plan[plus(x.from, i * 7)] = [Math.round((left ? r(long) : x.km) + r(rest)), left ? r(long) : x.km];
+    }
+    return plan;
   }
   // Looks for a difference between two groups of days that's bigger than normal day-to-day wobble.
   function split(pairs) { // [[hours slept, value]]: shorter half of nights against the longer half
@@ -184,6 +216,6 @@
       : ['Same again', `Good week. Repeat it, with ${next ? `${next} km of running` : 'the same training'}.`];
     return { mon: x.mon, ...w, goal, long: pl?.[1] || 0, gymGoal: x.gymGoal, usualKm: usual('km'), usualSleep: usual('sleep'), usualSteps: usual('steps'), usualKcal: usual('kcal'), kgChange: kg, patterns, nightsTotal: nights.length, tip, any: !!(w.runs || w.gym || w.nights || w.foodDays) };
   }
-  root.Coach = { ahead, timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  root.Coach = { project, steps, makePlan, ahead, timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);
