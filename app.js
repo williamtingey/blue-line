@@ -467,4 +467,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
 
 save(); render(); sync();
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller; // reload once when a new version takes over, but not in the middle of typing
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !$('#sheet').open && !/INPUT/.test(document.activeElement?.tagName)) location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+}
