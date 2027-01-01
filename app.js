@@ -165,11 +165,11 @@ function todayCall() {
   return { ready, s, gym: gymCall(ready.level, s) };
 }
 function facts(full) { // full: everything the PT review needs
-  const pr = ptFacts();
+  const pr = ptFacts(), bl = baseline();
   const t = today(), mon = monday(t), { ready, s, gym } = todayCall(), x = S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }, pl = m => { const p = planned(x, m); return p ? { km: p[0], long_run_km: p[1] || 'none' } : { km: x.goal }; };
   const race = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], rw = runWeeks();
   return { today: nice(t), call: { recovery: ready.level, because: ready.why, do_today: s.title, detail: s.text, max_km_today: s.km, gym_today: gym ? gym.title + (gym.light ? ', lighter than usual' : '') + (gym.date && gap(gym.date, t) > 28 ? ', first in over 4 weeks so start light' : '') : gymToday() ? 'already done' : 'no gym session' },
-    food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined, steps: stepWeek().avg ? { so_far_today: stepWeek().now, daily_average: stepWeek().avg, target: stepGoal() } : undefined,
+    food_today: { kcal_eaten_so_far: eaten(t) || 'nothing logged', protein_g: protein(t) || undefined, daily_target: S.kcal || undefined, usual_kcal_burned: burned() || undefined }, weight_7_day_average_kg: weightAvg(t) || undefined, maintenance_kcal_from_own_data: bl.ready ? { kcal: bl.kcal, plus_or_minus: bl.give, weight_change_kg_a_week: bl.perWeek } : 'not enough data yet', steps: stepWeek().avg ? { so_far_today: stepWeek().now, daily_average: stepWeek().avg, target: stepGoal() } : undefined,
     last_7_nights: [...Array(7)].map((_, i) => add(t, -i)).filter(d => S.rec?.[d]).map(d => ({ date: d, sleep_score: S.rec[d].sleep, hours_slept: S.rec[d].hours, hrv: S.rec[d].hrv, resting_hr: S.rec[d].rhr })),
     this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), gym_goal_sessions_a_week: S.targets.find(x => x.id === 'gym')?.goal,
     gym_review: { sessions_last_4_weeks: pr.sessions, longest_recent_break_days: pr.longest_break_days, sets_a_week_by_muscle: pr.sets, lift_trends_last_5_weeks_vs_before: pr.trends.slice(0, full ? 8 : 4).map(t => `${t.name}: ${t.now} ${t.unit} now, ${t.before} before`), main_focus: pr.focus.map(f => f.join(': ')) }, routines: full ? (S.routines || []).slice(0, 6).map(r => r.name + ': ' + r.ex.map(x => `${x.n} x${x.sets.length}`).join(', ')) : undefined,
@@ -198,6 +198,15 @@ function stepsCard() {
   const w = stepWeek(); if (!w.avg && !w.now) return '';
   const days = [...w.days.slice(1), today()], ok = w.avg >= stepGoal();
   return `<div class="card"><div class="row"><div><h3>Steps</h3><p class="mute num">${big(w.now)} so far today${w.avg ? `. Averaging ${big(w.avg)} a day${ok ? ', on target' : ''}` : ''}</p></div><button data-a="steps">Edit</button></div>${bars(days, days.map(d => S.rec?.[d]?.steps || 0), stepGoal(), 'Steps', days.map(nice), 'steps')}</div>`;
+}
+const baseline = () => Coach.baseline(Object.entries(S.weight || {}).map(([d, k]) => [gap(d, today()), k]), Object.keys(S.food || {}).map(d => [gap(d, today()), eaten(d)]));
+function baselineCard() {
+  const b = baseline(), g = burned(), n = b.need, bit = (v, t) => Math.min(v, t) + ' of ' + t;
+  if (!b.ready) return `<h2>Your baseline</h2><section class="card"><p>${b.odd ? 'Your food and weight don\'t add up yet, which usually means some meals are missing. Log full days and it will sort itself out.' : 'This is how much you can eat to stay the same weight. It works it out from your own food and weight, so it needs about two weeks of both.'}</p>
+    ${b.odd ? '' : `<p class="mute num" style="margin-top:12px">Full days of food: ${bit(b.meals, n.meals)}<br>Weigh-ins: ${bit(b.weights, n.weights)}<br>Days between first and last weigh-in: ${bit(b.span, n.span)}</p>`}${g ? `<p class="mute num" style="margin-top:12px">Until then, your Garmin's guess is about ${big(g)} a day.</p>` : ''}</section>`;
+  const way = Math.abs(b.perWeek) < 0.1 ? 'your weight held steady' : `your weight went ${b.perWeek > 0 ? 'up' : 'down'} ${fmt(Math.abs(b.perWeek))} kg a week`;
+  return `<h2>Your baseline</h2><section class="card"><p class="num" style="font:700 2rem/1.1 var(--head)">${big(b.kcal)} kcal</p><p class="mute num">a day to stay the same weight, give or take ${big(b.give)}</p>
+    <p class="num" style="margin-top:12px">You logged about ${big(b.eaten)} a day over the last 4 weeks and ${way}.${g ? ` Your Garmin says you burn ${big(g)}.` : ''}</p>${b.kcal >= 1800 && S.kcal !== b.kcal ? `<div class="btns"><button data-a="useBase" data-v="${b.kcal}">Use as my daily target</button></div>` : ''}</section>`;
 }
 let looking = false;
 function mealForm(m, info) { // m: a saved meal to edit, or a new estimate
@@ -274,7 +283,7 @@ const views = {
     if (list.length) h += `<section class="card">${list.map(m => `<div class="row item"><div><h3>${esc(m.n)}</h3><p class="mute num">${big(m.k)} kcal${m.p ? `, ${m.p} g protein` : ''}</p></div><button class="text" data-a="meal" data-id="${m.id}" aria-label="Edit ${esc(m.n)}">Edit</button></div>`).join('')}</section>`;
     if (days.some(eaten)) h += `<section class="card"><h3>Last 7 days</h3><p class="mute">kcal a day. Tap a bar for the number.</p>${bars(days, days.map(eaten), S.kcal || null, 'Calories', days.map(nice), 'kcal')}</section>`;
     const pts = w.map(d => [d, S.weight[d]]).slice(-180);
-    return h + `<h2>Weight</h2><section class="card"><div class="row"><div><p class="num" style="font:700 2rem/1.1 var(--head)">${w.length ? fmt(weightAvg(w[w.length - 1])) + ' kg' : 'Not logged yet'}</p><p class="mute">${w.length ? `7-day average. Last logged ${nice(w[w.length - 1])}.` : 'The average matters more than any one day.'}</p></div><button data-a="weigh">Log</button></div>${pts.length > 1 ? line(pts, 'kg') : ''}</section>`;
+    return h + `<h2>Weight</h2><section class="card"><div class="row"><div><p class="num" style="font:700 2rem/1.1 var(--head)">${w.length ? fmt(weightAvg(w[w.length - 1])) + ' kg' : 'Not logged yet'}</p><p class="mute">${w.length ? `7-day average. Last logged ${nice(w[w.length - 1])}.` : 'The average matters more than any one day.'}</p></div><button data-a="weigh">Log</button></div>${pts.length > 1 ? line(pts, 'kg') : ''}</section>` + baselineCard();
   },
   coach() {
     if (!G.url) return `<h1>Coach</h1><div class="card"><p>Connect Garmin first. The coach uses your runs and sleep.</p><div class="btns"><button class="main" data-a="tab" data-id="data">Open settings</button></div></div>`;
@@ -415,6 +424,7 @@ const acts = {
   again: b => { for (const d of Object.keys(S.food).sort().reverse()) { const m = S.food[d].find(x => x.n === b.dataset.n); if (m) { (S.food[today()] ??= []).push({ ...m, id: uid() }); commit(); toast('Added'); return; } } },
   photo: () => { const f = $('#file'); f.value = ''; f.accept = 'image/*'; f.onchange = async () => { if (!f.files[0]) return; let im; try { im = await shrink(f.files[0]); } catch { toast('Couldn\'t open that photo'); return; } estimate($('#ate')?.value.trim() || '', im); }; f.click(); },
   kcal: () => form('Daily calories', [{ n: 'k', label: 'Target, kcal' + (burned() ? `. You burn about ${big(burned())}` : ''), type: 'number', step: 1, min: 1800, max: 6000, v: S.kcal || '' }], o => { S.kcal = +o.k; commit(); }, S.kcal && (() => { delete S.kcal; commit(); })),
+  useBase: b => { S.kcal = +b.dataset.v; commit(); toast('Target set'); },
   steps: () => form('Daily steps', [{ n: 's', label: 'Target, as a daily average', type: 'number', step: 100, min: 1000, max: 40000, v: stepGoal() }], o => { S.stepGoal = +o.s; commit(); }),
   weigh: () => form('Log weight', [{ n: 'kg', label: 'Weight, kg', type: 'number', min: 30, max: 250, v: '' }, { n: 'date', label: 'Date', type: 'date', v: today(), max: today() }], o => { (S.weight ??= {})[o.date] = +o.kg; commit(); toast('Logged'); }),
   sync: () => sync(true),

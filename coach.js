@@ -91,6 +91,19 @@
     else if (flat.length) focus.push(['These have stalled', flat.map(say).join('. ') + '. Try one extra rep per set before adding weight.']);
     return { sessions: recent.length, longest_break_days: off, sets, trends: trends.slice(0, 8), up: up.map(say), focus: focus.slice(0, 3) };
   }
-  root.Coach = { muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  // Maintenance calories from what was eaten and how weight moved: 1 kg of body weight is about 7,700 kcal.
+  // weights: [[day, kg]], meals: [[day, kcal]], day counted backwards (1 = yesterday). Uses the last 28 days.
+  function baseline(weights, meals) {
+    const w = weights.filter(x => x[0] >= 0 && x[0] <= 28), m = meals.filter(x => x[0] >= 1 && x[0] <= 28 && x[1] >= 1000); // under 1,000 is almost always a half-logged day
+    const span = w.length ? Math.max(...w.map(x => x[0])) - Math.min(...w.map(x => x[0])) : 0, need = { meals: 10, weights: 6, span: 14 };
+    const out = { meals: m.length, weights: w.length, span, need, ready: false };
+    if (m.length < need.meals || w.length < need.weights || span < need.span) return out;
+    const mx = mean(w.map(x => -x[0])), my = mean(w.map(x => x[1])), sxx = w.reduce((a, x) => a + (-x[0] - mx) ** 2, 0), slope = w.reduce((a, x) => a + (-x[0] - mx) * (x[1] - my), 0) / sxx; // kg a day
+    const sse = w.reduce((a, x) => a + (x[1] - my - slope * (-x[0] - mx)) ** 2, 0), se = Math.sqrt(sse / (w.length - 2) / sxx) * 7700;
+    const eaten = mean(m.map(x => x[1])), me = Math.sqrt(m.reduce((a, x) => a + (x[1] - eaten) ** 2, 0) / (m.length - 1) / m.length), r = n => Math.round(n / 50) * 50;
+    const kcal = eaten - slope * 7700; if (kcal < 1500 || kcal > 6000) return { ...out, odd: true };
+    return { ...out, ready: true, kcal: r(kcal), give: Math.max(100, r(1.6 * Math.hypot(se, me))), eaten: r(eaten), perWeek: Math.round(slope * 70) / 10 };
+  }
+  root.Coach = { baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);
