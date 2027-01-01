@@ -114,6 +114,7 @@
     let end = 360, best = 0; for (const [s, e] of all.filter(x => !x.all && !x.free).map(x => [x.d < d ? 0 : mins(x.s), x.ed > d ? 1440 : mins(x.e)]).sort((a, b) => a[0] - b[0])) { best = Math.max(best, Math.min(s, 1200) - end); end = Math.max(end, e); }
     return Math.max(best, 1200 - end) < 120;
   }
+  const away = (ev, d) => onDay(ev, d).find(x => x.all && gapDays(x) >= 2)?.t || ''; // an all-day event over several days is a trip
   const gapDays = x => Math.round((Date.parse(x.ed) - Date.parse(x.d)) / 864e5) + 1;
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   function longDayFor(ev, mon) { // Saturday unless the calendar says otherwise
@@ -136,11 +137,21 @@
     const t = x.day, mon = plus(t, -dow(t)), inWk = l => l.date >= mon && l.date < plus(mon, 7), pl = x.plan?.[mon], km = d => sum(x.runs.filter(l => l.date === d).map(l => l.v));
     const ready = readiness(x.rec, t), longDone = !!pl?.[1] && Math.max(0, ...x.runs.filter(inWk).map(l => l.v)) >= pl[1];
     const paces = x.runs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
-    const move = longDayFor(x.events, mon);
+    const race = pl?.[1] >= 42, move = race ? { to: 6 } : longDayFor(x.events, mon); // the marathon is on a Sunday
     const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
-    if (move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
+    if (race && /^Long/.test(s.title)) s.text = 'Race day. Start slower than feels right and enjoy it.';
+    if (!race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
+    if (s.km && away(x.events, t)) s.text += ' You\'re away, so it\'s optional.';
     const g = x.gymGoal == null ? null : gym({ day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
     return { ready, s, gym: g };
+  }
+  // The next 7 days, worked out by running each day's rules in turn as if the days before went to plan.
+  function ahead(x) {
+    const runs = [...x.runs], g = [...x.gym], out = [], did = (d, c) => { if (c.s.km) runs.push({ date: d, v: c.s.km }); if (c.gym) g.unshift({ date: d, group: c.gym.group || null, n: 1 }); };
+    did(x.day, day(x));
+    for (let i = 1; i <= 7; i++) { const d = plus(x.day, i), c = day({ ...x, day: d, runs, gym: g }); did(d, c); out.push({ d, km: c.s.km, long: /^Long/.test(c.s.title), gym: c.gym?.title || '', away: away(x.events, d), events: onDay(x.events, d) }); }
+    const long = out.find(r => r.long);
+    return { days: out, off: out.filter(r => r.away).length, km: Math.round(sum(out.map(r => r.km)) * 10) / 10, gym: out.filter(r => r.gym).length, long: long && { km: long.km, day: DAYS[dow(long.d)] } };
   }
   // Looks for a difference between two groups of days that's bigger than normal day-to-day wobble.
   function split(pairs) { // [[hours slept, value]]: shorter half of nights against the longer half
@@ -173,6 +184,6 @@
       : ['Same again', `Good week. Repeat it, with ${next ? `${next} km of running` : 'the same training'}.`];
     return { mon: x.mon, ...w, goal, long: pl?.[1] || 0, gymGoal: x.gymGoal, usualKm: usual('km'), usualSleep: usual('sleep'), usualSteps: usual('steps'), usualKcal: usual('kcal'), kgChange: kg, patterns, nightsTotal: nights.length, tip, any: !!(w.runs || w.gym || w.nights || w.foodDays) };
   }
-  root.Coach = { timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  root.Coach = { ahead, timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,5 @@
 // Network first, always checking for a newer file, so updates arrive straight away; cached copy when offline. Add new files to FILES.
-const C = 'blueline-15', FILES = ['./', 'index.html', 'style.css', 'strong.js', 'coach.js', 'gym.js', 'fonts/bricolage.woff2', 'fonts/figtree.woff2', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const C = 'blueline-16', FILES = ['./', 'index.html', 'style.css', 'strong.js', 'coach.js', 'gym.js', 'fonts/bricolage.woff2', 'fonts/figtree.woff2', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('blueline-') && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -8,4 +8,4 @@ self.addEventListener('fetch', e => {
 });
 // The morning message, and opening the right screen when it's tapped.
 self.addEventListener('push', e => { let m = {}; try { m = e.data.json(); } catch { /* show the fallback */ } e.waitUntil(self.registration.showNotification(m.title || 'Blue Line', { body: m.body || 'Open the app for today\'s plan.', tag: m.tag || 'morning', icon: 'icon-192.png', data: { tab: m.tab } })); });
-self.addEventListener('notificationclick', e => { e.notification.close(); const tab = e.notification.data?.tab === 'week' ? 'week' : 'today'; e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async c => { if (c[0]) { await c[0].focus(); c[0].postMessage({ tab }); } else await self.clients.openWindow(tab === 'week' ? './#week' : './'); })); });
+self.addEventListener('notificationclick', e => { e.notification.close(); const t = e.notification.data?.tab, tab = ['week', 'ahead'].includes(t) ? t : 'today'; e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async c => { if (c[0]) { await c[0].focus(); c[0].postMessage({ tab }); } else await self.clients.openWindow(tab === 'today' ? './' : './#' + tab); })); });

@@ -10,11 +10,24 @@ export function nextAt(now, time, tz, sent) {
   for (let i = 0; i < 3; i++, d = new Date(Date.parse(d) + DAY).toISOString().slice(0, 10)) { const t = at(d, time, tz); if (t > now && d !== sent) return t; }
   return now + DAY;
 }
+const DOW = d => new Date(d + 'T00:00Z').getUTCDay(), SUNDAY = '18:00';
+export function nextSunday(now, tz, sent) { let d = local(now, tz).date; for (let i = 0; i < 15; i++, d = new Date(Date.parse(d) + DAY).toISOString().slice(0, 10)) { const t = at(d, SUNDAY, tz); if (!DOW(d) && t > now && d !== sent) return t; } return now + 7 * DAY; }
 // Same rules as the app's Today screen. runs: fresh from Garmin, or null if that failed.
-export function compose(me, day, rec, runs, events, time) {
+function inputs(me, day, rec, runs, events) {
   const p = me.plan || {}, hide = new Set(p.hidden || []), fresh = (runs || []).filter(r => !hide.has(r.id)).map(r => ({ gid: r.id, date: r.date, v: r.km, sec: r.sec }));
   const extra = (p.runs || []).filter(l => !fresh.some(f => f.gid === l.gid || (f.date === l.date && Math.abs(f.v - l.v) <= Math.max(0.5, f.v * 0.1))));
-  const { ready, s, gym } = Coach.day({ day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events });
+  return { day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events };
+}
+export function composeWeek(me, day, rec, runs, events) { // Sunday evening
+  const w = Coach.ahead(inputs(me, day, rec, runs, events)), n = d => new Date(d + 'T00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' }), seen = new Set(), on = [];
+  for (const r of w.days) for (const x of r.events) { const k = x.t + x.d + (x.s || ''); if (!seen.has(k)) { seen.add(k); on.push(`${x.t} ${n(r.d)}${x.s && x.d === r.d ? ` ${Coach.hour(x.s)}` : ''}`); } }
+  const body = [w.km || w.gym ? `${[w.km ? `${w.km} km of running` : '', w.gym ? `${w.gym} gym ${w.gym === 1 ? 'session' : 'sessions'}` : ''].filter(Boolean).join(' and ')}.` : 'No training planned.'];
+  if (w.off >= 4) body[0] = `You're away for ${w.off === 7 ? 'the whole week' : `${w.off} days`}, so training is optional.`;
+  else if (w.long) body.push(`Long run ${w.long.day}, ${w.long.km} km.`); if (on.length) body.push(`Coming up: ${on.slice(0, 3).join('; ')}${on.length > 3 ? `; ${on.length - 3} more` : ''}.`);
+  return { title: 'Your week ahead', body: body.join(' '), tag: 'week', tab: 'ahead' };
+}
+export function compose(me, day, rec, runs, events, time) {
+  const { ready, s, gym } = Coach.day(inputs(me, day, rec, runs, events));
   const r = rec?.[day] || {}, body = [], hm = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
   if (r.hours) body.push(`You slept ${hm(r.hours)}${r.sleep ? `, score ${r.sleep}` : ''}.`); else if (r.sleep) body.push(`Sleep score ${r.sleep}.`); else body.push('No sleep data yet.');
   const more = ready.why.find(w => !/slept|sleep/i.test(w)); if (ready.level !== 'good' && more) body.push(more[0].toUpperCase() + more.slice(1) + '.');
@@ -45,7 +58,7 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
     try { local(0, b.tz); } catch { return bad('Unknown time zone.'); }
     const now = { sub: { endpoint: b.sub.endpoint, keys: { p256dh: b.sub.keys.p256dh, auth: b.sub.keys.auth } }, time: b.time, tz: b.tz, plan: clean(b.plan) };
     await this.db.put('me', now);
-    if (!me || me.time !== now.time || me.tz !== now.tz || !await this.db.getAlarm()) { await this.db.put('tries', 0); await this.db.setAlarm(nextAt(Date.now(), now.time, now.tz, await this.db.get('sent'))); }
+    if (!me || me.time !== now.time || me.tz !== now.tz || !await this.db.getAlarm()) { await this.plan(now); }
     if (b.test) { const { msg } = await this.make(now), st = await push(now.sub, await this.keys(), this.env.ALLOWED_ORIGIN, msg); if (st >= 300) return Response.json({ error: `Your phone's notification service refused it (${st}). Turn it off and on again.` }, { status: 502 }); }
     return Response.json({ on: true });
   }
@@ -83,22 +96,27 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
     const list = await this.events(day, tz, req.method === 'POST' || q.get('fresh') ? 0 : 6e5);
     return Response.json({ on: !!list, bad: !!this.env.CALENDAR_URL && !goodLink(this.env.CALENDAR_URL), events: list || [] });
   }
-  async make(me) {
+  async plan(me) { // wake for whichever comes first: tomorrow's message or Sunday's look ahead
+    const a = nextAt(Date.now(), me.time, me.tz, await this.db.get('sent')), b = nextSunday(Date.now(), me.tz, await this.db.get('sentWeek'));
+    await this.db.put('tries', 0); await this.db.put('kind', b < a ? 'week' : 'day'); await this.db.setAlarm(Math.min(a, b));
+  }
+  async make(me, week) {
     const day = local(Date.now(), me.tz).date, since = new Date(Date.parse(day) - 60 * DAY).toISOString().slice(0, 10), end = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10);
     const [a, b, c] = await Promise.allSettled([recovery(this.env, day), runs(this.env, new URLSearchParams({ start: 0, limit: 100, activityType: 'running', startDate: since, endDate: end })), this.events(day, me.tz, 3e5)]);
+    if (week) return { day, msg: composeWeek(me, day, a.value?.days, b.value?.runs, c.value || []) };
     return { day, ...compose(me, day, a.value?.days, b.value?.runs, c.value || [], local(Date.now(), me.tz).time) };
   }
   async alarm() {
     const me = await this.db.get('me'); if (!me) return;
-    const tries = await this.db.get('tries') || 0, { day, level, msg } = await this.make(me);
+    const week = await this.db.get('kind') === 'week', mark = week ? 'sentWeek' : 'sent', tries = await this.db.get('tries') || 0, { day, level, msg } = await this.make(me, week);
     const later = async () => { await this.db.put('tries', tries + 1); await this.db.setAlarm(Date.now() + WAIT); };
-    if (await this.db.get('sent') !== day) {
+    if (await this.db.get(mark) !== day) {
       if (level === 'unknown' && tries < 3) return later();
       let st = 0; try { st = await push(me.sub, await this.keys(), this.env.ALLOWED_ORIGIN, msg); } catch (e) { console.log('Push failed', String(e)); }
       if (st === 404 || st === 410) { await this.db.delete('me'); return; }
       if ((!st || st === 429 || st >= 500) && tries < 6) return later();
-      await this.db.put('sent', day);
+      await this.db.put(mark, day);
     }
-    await this.db.put('tries', 0); await this.db.setAlarm(nextAt(Date.now(), me.time, me.tz, day));
+    await this.plan(me);
   }
 };

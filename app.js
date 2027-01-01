@@ -169,10 +169,6 @@ function todayEvents(s, gym) {
   const tip = s.km || gym ? Coach.fit(G.cal.events, t, now, s.km, !!gym) : '';
   return `<section class="card"><ul class="ev">${ev.slice(0, 4).map(x => evRow(x, t)).join('')}</ul>${ev.length > 4 ? `<p class="mute">${ev.length - 4} more today</p>` : ''}${tip ? `<p class="evtip">${esc(tip)}</p>` : ''}</section>`;
 }
-function comingUp() {
-  const days = [...Array(7)].map((_, i) => add(today(), i + 1)).map(d => [d, Coach.onDay(G.cal?.events, d)]).filter(x => x[1].length);
-  return days.length ? `<h2>Coming up</h2><section class="card">${days.map(([d, ev]) => `<div class="evday"><h3>${nice(d)}</h3><ul class="ev">${ev.slice(0, 5).map(x => evRow(x, d)).join('')}</ul>${ev.length > 5 ? `<p class="mute">${ev.length - 5} more</p>` : ''}</div>`).join('')}</section>` : '';
-}
 function calCard() {
   if (!G.url) return '';
   const c = G.cal || {}, n = c.events?.length || 0, err = c.bad ? 'The CALENDAR_URL in Cloudflare isn\'t a private calendar link.' : c.err;
@@ -271,7 +267,7 @@ async function setMorning(time, test) {
 const clock12 = t => new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 function morningCard() {
   if (!G.url) return '';
-  return `<div class="card"><h3>Morning message</h3><p class="mute">${G.morning ? `On, every day at ${clock12(G.morning)}. If your sleep hasn't synced yet, it waits up to an hour.` : 'One notification a day with how you slept and what to do today.'}</p>${G.mstop && !G.morning ? '<p style="margin-top:8px;font-weight:600">This stopped. Turn it on again to keep getting it.</p>' : ''}
+  return `<div class="card"><h3>Morning message</h3><p class="mute">${G.morning ? `On, every day at ${clock12(G.morning)}. If your sleep hasn't synced yet, it waits up to an hour. Your week ahead comes on Sundays at 6 pm.` : 'One notification a day with how you slept and what to do today, plus your week ahead on Sundays at 6 pm.'}</p>${G.mstop && !G.morning ? '<p style="margin-top:8px;font-weight:600">This stopped. Turn it on again to keep getting it.</p>' : ''}
     <p class="mute" style="margin-top:8px">To write it, a copy of your running plan, recent run distances and gym days is kept in your own Cloudflare account.</p><div class="btns">${G.morning ? '<button class="main" data-a="mTest">Send one now</button><button data-a="mSet">Change time</button><button class="text" data-a="mOff">Turn off</button>' : '<button class="main" data-a="mSet">Turn on</button>'}</div></div>`;
 }
 function facts(full) { // full: everything the PT review needs
@@ -380,6 +376,7 @@ const views = {
     else if (gym) h += gymCard(true) + (ran ? '<p class="mute" style="margin:0 8px 12px">Today\'s run is done.</p>' : '');
     else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p>${!ran && !lifted && stepWeek().now && stepWeek().now < stepGoal() ? `<p class="say num" style="margin-top:10px">${big(stepWeek().now)} steps so far. A walk would be good.</p>` : ''}</section>`;
     h += todayEvents(s, gym);
+    if (D(t).getDay() === 0) h += `<button class="eat look" data-a="tab" data-id="ahead"><span>Your week ahead</span><b>${icon('go')}</b></button>`;
     const k = eaten(t), lw = add(monday(t), -7); if (S.weekSeen !== lw && lastWeek().any) h += `<button class="eat look" data-a="tab" data-id="week"><span>Your review of last week is ready</span><b>${icon('go')}</b></button>`;
     return h + `<button class="eat" data-a="tab" data-id="food"><span class="num">${k ? `${big(k)} kcal so far` : 'What have you eaten?'}</span><b>${icon('plus')}</b></button>`;
   },
@@ -409,6 +406,12 @@ const views = {
       ${chat.length ? '' : `<div class="chips" style="margin:0 0 14px">${['What should I focus on at the gym?', 'Am I running enough?', 'What should I eat tonight?'].map(q => `<button data-a="askq" data-q="${q}">${q}</button>`).join('')}</div>`}
       <form class="add" id="askf"><input id="ask" maxlength="500" placeholder="Ask your coach" aria-label="Ask your coach" autocomplete="off" enterkeyhint="send"><button class="main" aria-label="Send" ${thinking ? 'disabled' : ''}>${icon('up')}</button></form>`;
   },
+  ahead() {
+    const w = Coach.ahead(inputs()), sun = D(today()).getDay() === 0, n = x => `${x} gym ${x === 1 ? 'session' : 'sessions'}`;
+    let h = `<h1>${sun ? 'Week ahead' : 'Next 7 days'}</h1><section class="kcal"><h2 class="tipt" style="margin-top:0">${w.off >= 4 ? `You're away ${w.off === 7 ? 'all week' : `${w.off} days`}` : w.km ? `${fmt(w.km)} km of running` : w.gym ? cap(n(w.gym)) : 'No training planned'}</h2><p class="num">${w.off >= 4 ? 'Training is optional. Do what suits the trip.' : [w.long ? `Long run on ${w.long.day}, ${fmt(w.long.km)} km.` : '', w.km && w.gym ? `${cap(n(w.gym))}.` : ''].filter(Boolean).join(' ')}</p></section><section class="card">`;
+    h += w.days.map(r => `<div class="evday"><h3>${nice(r.d)}</h3><p class="num">${[r.km ? `${r.long ? 'Long run' : 'Easy run'}, ${fmt(r.km)} km` : '', r.gym].filter(Boolean).map(esc).join('. ') || 'Rest'}${r.away && (r.km || r.gym) ? '. Optional, you\'re away' : ''}</p>${r.events.length ? `<ul class="ev">${r.events.slice(0, 5).map(x => evRow(x, r.d)).join('')}</ul>` : ''}${r.events.length > 5 ? `<p class="mute">${r.events.length - 5} more</p>` : ''}</div>`).join('');
+    return h + `</section><p class="mute" style="margin:0 8px 14px">This is a guide. It changes each day with your sleep and what you've actually done.</p>${G.cal?.on ? '' : '<button class="text" data-a="tab" data-id="data">Connect your calendar to see events here</button>'}${lastWeek().any ? `<button class="eat look" data-a="tab" data-id="week"><span>Last week's review</span><b>${icon('go')}</b></button>` : ''}`;
+  },
   week() {
     const w = lastWeek(), end = add(w.mon, 6), than = (v, u, unit, tol) => v == null || u == null ? '' : Math.abs(v - u) <= tol ? 'About your usual' : `Usually ${u > 99 ? big(u) : fmt(u)}${unit}`;
     const row = (name, value, sub) => `<div class="row item"><div><h3>${name}</h3>${sub ? `<p class="mute num">${sub}</p>` : ''}</div><p class="num wk">${value}</p></div>`, list = a => a.filter(Boolean).join('. ');
@@ -428,7 +431,7 @@ const views = {
     const t = today(), mon = monday(t), ch = challenge(), next = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0];
     let h = `<h1>Plan</h1><div class="seg" role="group" aria-label="View"><button data-a="tab" data-id="plan" aria-pressed="true">Plan</button><button data-a="tab" data-id="progress" aria-pressed="false">Progress</button></div>`;
     if (next) { const left = gap(t, next.date); h += `<section class="card race"><p class="num"><span class="big">${left}</span> ${left === 1 ? 'day' : 'days'} to ${esc(next.name)}</p>${track(next)}</section>`; }
-    h += comingUp() + `<h2>This week</h2>` + S.targets.map(x => {
+    h += `<button class="eat look" data-a="tab" data-id="ahead"><span>Your next 7 days</span><b>${icon('go')}</b></button><h2>This week</h2>` + S.targets.map(x => {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), rw = x.id === 'run' ? runWeeks() : [0];
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}${pl?.[1] ? `. Long run ${fmt(pl[1])} km${longIn(mon) >= pl[1] ? ', done' : ''}` : ''}</p>${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div><button data-a="log" data-id="${x.id}" aria-label="Log ${esc(x.name)}">Log</button></div><div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div>`;
     }).join('');
@@ -517,7 +520,7 @@ const keep = ['ask', 'ate'];
 function render() {
   const old = keep.map(id => { const e = document.getElementById(id); return e && { id, v: e.value, f: document.activeElement === e }; }).filter(Boolean);
   $('#app').innerHTML = views[tab]();
-  const cur = tab === 'progress' ? 'plan' : tab === 'week' ? 'coach' : tab;
+  const cur = tab === 'progress' ? 'plan' : tab === 'week' ? 'coach' : tab === 'ahead' ? 'plan' : tab;
   $('#tabs').innerHTML = ['today', 'gym', 'food', 'coach', 'plan'].map(t => `<button data-a="tab" data-id="${t}" ${t === cur ? 'aria-current="page"' : ''}>${icon(t)}${cap(t)}</button>`).join('');
   for (const o of old) { const e = document.getElementById(o.id); if (e) { if (o.v) e.value = o.v; if (o.f) e.focus({ preventScroll: true }); } }
   dock();
@@ -623,8 +626,8 @@ document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = 
 let shown = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
 
-save(); if (location.hash === '#week') { history.replaceState(null, '', location.pathname); go('week'); } else render(); sync(); loadCal();
-navigator.serviceWorker?.addEventListener('message', e => { if (['today', 'week'].includes(e.data?.tab) && !$('#sheet').open) go(e.data.tab); });
+save(); const from = location.hash.slice(1); if (['week', 'ahead'].includes(from)) { history.replaceState(null, '', location.pathname); go(from); } else render(); sync(); loadCal();
+navigator.serviceWorker?.addEventListener('message', e => { if (['today', 'week', 'ahead'].includes(e.data?.tab) && !$('#sheet').open) go(e.data.tab); });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) {
   const had = navigator.serviceWorker.controller; // reload once when a new version takes over, but not in the middle of typing
