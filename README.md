@@ -1,6 +1,6 @@
 # Blue Line
 
-Goal tracker PWA. Plain HTML, CSS and JavaScript, no build step.
+Training and food tracker PWA. Plain HTML, CSS and JavaScript, no build step.
 
 - `app.js`: app and starting goals (`seed()`), weekly challenges (`CHALLENGES`)
 - `strong.js`: Strong CSV parser
