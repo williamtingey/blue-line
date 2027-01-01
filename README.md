@@ -13,4 +13,4 @@ Run locally: `python -m http.server`, then open http://localhost:8000
 
 Deploy on GitHub Pages: put these files at the root of a repo, then Settings > Pages > Deploy from a branch > main, / (root).
 
-Your data stays in the browser's storage on your phone. Never commit backups or API keys.
+Your data stays on your phone, with automatic backups (and your calendar link) in your own Cloudflare account, behind your sync code. Never commit backups, calendar links or API keys.

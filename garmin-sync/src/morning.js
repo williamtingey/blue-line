@@ -1,32 +1,27 @@
-// The morning message. Keeps one phone's push address, the time it wants, and a small copy of its plan, and wakes itself once a day.
+// One private store: the morning message (push address, time, small copy of the plan), the calendar link, and backups.
 import Coach from '../../coach.js';
 import { push, newKeys, goodSub } from './push.js';
+import { local, at } from './time.js';
+import { read, goodLink } from './calendar.js';
 
 const DAY = 864e5, WAIT = 20 * 6e4; // if last night's sleep hasn't reached Garmin yet, look again in 20 minutes
-export function local(ts, tz) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(ts).map(x => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
-}
-export function at(date, time, tz) { // local date and time to a timestamp, daylight saving included
-  const want = Date.parse(`${date}T${time}:00Z`); let ts = want;
-  for (let i = 0; i < 2; i++) { const l = local(ts, tz); ts += want - Date.parse(`${l.date}T${l.time}:00Z`); }
-  return ts;
-}
 export function nextAt(now, time, tz, sent) {
   let d = local(now, tz).date;
   for (let i = 0; i < 3; i++, d = new Date(Date.parse(d) + DAY).toISOString().slice(0, 10)) { const t = at(d, time, tz); if (t > now && d !== sent) return t; }
   return now + DAY;
 }
 // Same rules as the app's Today screen. runs: fresh from Garmin, or null if that failed.
-export function compose(me, day, rec, runs) {
+export function compose(me, day, rec, runs, events, time) {
   const p = me.plan || {}, hide = new Set(p.hidden || []), fresh = (runs || []).filter(r => !hide.has(r.id)).map(r => ({ gid: r.id, date: r.date, v: r.km, sec: r.sec }));
   const extra = (p.runs || []).filter(l => !fresh.some(f => f.gid === l.gid || (f.date === l.date && Math.abs(f.v - l.v) <= Math.max(0.5, f.v * 0.1))));
-  const { ready, s, gym } = Coach.day({ day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [] });
+  const { ready, s, gym } = Coach.day({ day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events });
   const r = rec?.[day] || {}, body = [], hm = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
   if (r.hours) body.push(`You slept ${hm(r.hours)}${r.sleep ? `, score ${r.sleep}` : ''}.`); else if (r.sleep) body.push(`Sleep score ${r.sleep}.`); else body.push('No sleep data yet.');
   const more = ready.why.find(w => !/slept|sleep/i.test(w)); if (ready.level !== 'good' && more) body.push(more[0].toUpperCase() + more.slice(1) + '.');
   let title = s.title;
   if (!s.km && gym) { title = gym.title; if (gym.light) body.push('Go a bit lighter than usual.'); } else { body.push(s.text); if (gym) body.push(gym.group ? `Then ${gym.title.toLowerCase()} at the gym.` : 'Then the gym.'); }
+  const on = Coach.timed(events, day, time), fit = s.km || gym ? Coach.fit(events, day, time, s.km, !!gym) : ''; if (fit) body.push(fit);
+  else if (on.length) body.push(`On today: ${on.slice(0, 2).map(x => `${x.t}, ${Coach.hour(x.s)}`).join('; ')}${on.length > 2 ? `; ${on.length - 2} more` : ''}.`);
   const mon = new Date(day + 'T00:00Z').getUTCDay() === 1; if (mon) body.push('Your review of last week is ready.');
   return { level: ready.level, msg: { title, body: body.join(' '), tag: 'morning', tab: mon ? 'week' : 'today' } };
 }
@@ -40,6 +35,7 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
   constructor(ctx, env) { this.db = ctx.storage; this.env = env; }
   async keys() { let k = await this.db.get('keys'); if (!k) { k = await newKeys(); await this.db.put('keys', k); } return k; }
   async fetch(req) {
+    const u = new URL(req.url); try { if (u.pathname === '/backup') return await this.backup(req, u.searchParams); if (u.pathname === '/calendar') return await this.calendar(req, u.searchParams); } catch (e) { if (Array.isArray(e)) return Response.json({ error: e[1] }, { status: e[0] }); throw e; }
     if (req.method === 'GET') { const me = await this.db.get('me'); return Response.json({ key: (await this.keys()).pub, on: !!me }); }
     const b = await req.json(), me = await this.db.get('me'), bad = t => Response.json({ error: t }, { status: 400 });
     if (b.off) { if (!me || !b.endpoint || me.sub.endpoint === b.endpoint) { await this.db.delete('me'); await this.db.deleteAlarm(); } return Response.json({ on: false }); }
@@ -53,10 +49,44 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
     if (b.test) { const { msg } = await this.make(now), st = await push(now.sub, await this.keys(), this.env.ALLOWED_ORIGIN, msg); if (st >= 300) return Response.json({ error: `Your phone's notification service refused it (${st}). Turn it off and on again.` }, { status: 502 }); }
     return Response.json({ on: true });
   }
+  // Newest copy of each day. Keeps two weeks of days and the first of each month for a year.
+  async backup(req, q) {
+    const own = await this.db.get('owner'), list = async () => [...(await this.db.list({ prefix: 'bi:' })).values()].reverse(), day = q.get('day') || '', id = (q.get('id') || '').slice(0, 40);
+    if (req.method === 'GET') {
+      if (!day) return Response.json({ mine: !own || own === id, list: await list() });
+      const info = await this.db.get('bi:' + day), data = info && await this.db.get('bd:' + day); if (!data) return Response.json({ error: 'That backup isn\'t there any more.' }, { status: 404 });
+      return new Response(data, { headers: { 'Content-Type': 'application/octet-stream' } });
+    }
+    if (!/^\d{4}-\d\d-\d\d$/.test(day) || !id) return Response.json({ error: 'Bad request' }, { status: 400 });
+    if (own && own !== id && q.get('take') !== '1') return Response.json({ mine: false, list: (await list()).slice(0, 1) }); // another phone's backups: never overwrite them by accident
+    const data = new Uint8Array(await req.arrayBuffer()); if (!data.length || data.length > 1900000) return Response.json({ error: 'The backup is too big.' }, { status: 413 });
+    const key = own && own !== id && await this.db.get('bi:' + day); if (key) { await this.db.put('bd:' + day + 'x', await this.db.get('bd:' + day)); await this.db.put('bi:' + day + 'x', { ...key, day: day + 'x' }); } // taking over on the same day keeps the other phone's copy too
+    await this.db.put({ ['bd:' + day]: data, ['bi:' + day]: { day, at: Date.now(), size: data.length, runs: Math.abs(+q.get('runs')) || 0, workouts: Math.abs(+q.get('workouts')) || 0 }, owner: id });
+    const days = (await list()).map(x => x.day), months = new Set(), keep = new Set(days.slice(0, 14)); for (const d of [...days].reverse()) if (!months.has(d.slice(0, 7))) { months.add(d.slice(0, 7)); if (Date.now() - Date.parse(d.slice(0, 10)) < 370 * DAY) keep.add(d); }
+    for (const d of days) if (!keep.has(d)) await this.db.delete(['bi:' + d, 'bd:' + d]);
+    return Response.json({ mine: true, at: Date.now() });
+  }
+  async links() { const own = goodLink(this.env.CALENDAR_URL || ''); return [...new Set([...(await this.db.get('links') || []), ...(own ? [own] : [])])]; }
+  async events(day, tz, maxAge) { // null when no calendar is connected
+    const links = await this.links(); if (!links.length) return null;
+    const had = await this.db.get('events'); if (had && had.tz === tz && had.day === day && had.n === links.length && Date.now() - had.at < maxAge) return had.list;
+    try { const list = await read(links, day, tz); await this.db.put('events', { at: Date.now(), day, tz, n: links.length, list }); return list; } catch (e) { if (had && Date.now() - had.at < 2 * DAY && maxAge) return had.list; throw e; }
+  }
+  async calendar(req, q) {
+    const tz = q.get('tz') || '', day = q.get('day') || ''; try { local(0, tz); if (!/^\d{4}-\d\d-\d\d$/.test(day) || isNaN(Date.parse(day))) throw 0; } catch { throw [400, 'Bad request']; }
+    if (req.method === 'POST') {
+      const b = await req.json(); await this.db.delete('events');
+      if (b.off) { await this.db.delete('links'); return Response.json({ on: !!(await this.links()).length }); }
+      const u = goodLink(b.url); if (!u) throw [400, this.env.CALENDAR_URL || !/calendar\.google\.com/.test(String(b.url)) ? 'That isn\'t a private Google or iCloud calendar link.' : 'That\'s a normal Google Calendar page. Use the "Secret address in iCal format", which ends in .ics.'];
+      await read([u], day, tz); const l = await this.db.get('links') || []; if (!l.includes(u)) await this.db.put('links', [...l, u].slice(-4));
+    }
+    const list = await this.events(day, tz, req.method === 'POST' || q.get('fresh') ? 0 : 6e5);
+    return Response.json({ on: !!list, bad: !!this.env.CALENDAR_URL && !goodLink(this.env.CALENDAR_URL), events: list || [] });
+  }
   async make(me) {
     const day = local(Date.now(), me.tz).date, since = new Date(Date.parse(day) - 60 * DAY).toISOString().slice(0, 10), end = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10);
-    const [a, b] = await Promise.allSettled([recovery(this.env, day), runs(this.env, new URLSearchParams({ start: 0, limit: 100, activityType: 'running', startDate: since, endDate: end }))]);
-    return { day, ...compose(me, day, a.value?.days, b.value?.runs) };
+    const [a, b, c] = await Promise.allSettled([recovery(this.env, day), runs(this.env, new URLSearchParams({ start: 0, limit: 100, activityType: 'running', startDate: since, endDate: end })), this.events(day, me.tz, 3e5)]);
+    return { day, ...compose(me, day, a.value?.days, b.value?.runs, c.value || [], local(Date.now(), me.tz).time) };
   }
   async alarm() {
     const me = await this.db.get('me'); if (!me) return;

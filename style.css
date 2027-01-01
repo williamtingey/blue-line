@@ -89,3 +89,5 @@ details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:
 .vs{display:grid;grid-template-columns:1fr 1fr;gap:22px}.vs p:first-child{font-weight:600}.kcal .vs .huge{font-size:clamp(2rem,11vw,3.1rem);margin-top:4px}.vs .bar{margin-top:10px}
 .eat.look{margin-bottom:12px;font-weight:600}.wk{font:700 1.5rem/1.1 var(--head);white-space:nowrap}.tipt{font-size:2rem;line-height:1.08;letter-spacing:-.02em;margin:6px 0 10px}
 .hero:not(.night) .warn~.say{max-width:20ch}
+.ev{list-style:none;margin:0;padding:0}.ev li{display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px;padding:6px 0;overflow-wrap:anywhere}.ev li span:first-child{color:var(--mute)}.ev li span:last-child{font-weight:600}.evtip{margin-top:10px;padding-top:12px;border-top:1px solid var(--rule)}.evday+.evday{margin-top:12px;padding-top:14px;border-top:1px solid var(--rule)}.evday .ev{margin-top:2px}
+.card p{overflow-wrap:anywhere}

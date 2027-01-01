@@ -22,7 +22,7 @@
     const pace = easy ? `around ${clock(easy)} /km or slower` : 'at a pace where you can chat';
     if (w.ranToday) return { title: 'Today\'s run is done', text: 'Eat, drink and take it easy for the rest of the day.', km: 0 };
     if (left < 1 && !longLeft) return { title: 'Rest day', text: 'You\'ve hit this week\'s distance. Gym or a walk is fine.', km: 0 };
-    const longDay = longLeft && (w.dow >= 5 || days <= 1);
+    const longDay = longLeft && (w.dow >= (w.longDow ?? 5) || days <= 1);
     if (level === 'tired') return { title: 'Rest today', text: longDay ? (w.dow === 6 ? 'Skip the long run this week. Don\'t squeeze it in tired.' : 'Push the long run to tomorrow if you feel better.') : 'A walk or stretching is plenty. Run tomorrow if you feel better.', km: 0 };
     if (longDay) return level === 'ok' ? { title: `Long run, ${half(longLeft * 0.75)} km`, text: `Cut from ${longLeft} km because you're a bit flat. Go ${pace}.`, km: half(longLeft * 0.75) } : { title: `Long run, ${longLeft} km`, text: `Go ${pace}. Finish feeling like you could do more.`, km: longLeft };
     if (w.yesterday >= 8) return { title: 'Rest day', text: `You ran ${half(w.yesterday)} km yesterday. Let that settle.`, km: 0 };
@@ -105,13 +105,40 @@
     return { ...out, ready: true, kcal: r(kcal), give: Math.max(100, r(1.6 * Math.hypot(se, me))), eaten: r(eaten), perWeek: Math.round(slope * 70) / 10 };
   }
   const plus = (d, n) => new Date(Date.parse(d + 'T00:00Z') + n * 864e5).toISOString().slice(0, 10), dow = d => (new Date(d + 'T00:00Z').getUTCDay() + 6) % 7, sum = a => a.reduce((x, y) => x + y, 0);
+  /* ---- calendar. events: [{ t, d, s, ed, e, all, free }], dates as YYYY-MM-DD and times as HH:MM ---- */
+  const mins = h => +h.slice(0, 2) * 60 + +h.slice(3), hour = h => { const m = mins(h), a = Math.floor(m / 60) % 12 || 12; return `${a}${m % 60 ? ':' + String(m % 60).padStart(2, '0') : ''} ${m < 720 ? 'am' : 'pm'}`; };
+  const onDay = (ev, d) => (ev || []).filter(x => x.d <= d && (x.ed > d || (x.ed === d && !(x.e === '00:00' && x.d < d))));
+  const timed = (ev, d, after) => onDay(ev, d).filter(x => !x.all && x.d === d && (!after || x.ed > d || x.e > after || x.s >= after)); // starts today and isn't over
+  function full(ev, d) { // no room for a long run: a trip, a busy all-day event, or no 2-hour gap between 6 am and 8 pm
+    const all = onDay(ev, d); if (all.some(x => x.all && (!x.free || gapDays(x) >= 2))) return true;
+    let end = 360, best = 0; for (const [s, e] of all.filter(x => !x.all && !x.free).map(x => [x.d < d ? 0 : mins(x.s), x.ed > d ? 1440 : mins(x.e)]).sort((a, b) => a[0] - b[0])) { best = Math.max(best, Math.min(s, 1200) - end); end = Math.max(end, e); }
+    return Math.max(best, 1200 - end) < 120;
+  }
+  const gapDays = x => Math.round((Date.parse(x.ed) - Date.parse(x.d)) / 864e5) + 1;
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  function longDayFor(ev, mon) { // Saturday unless the calendar says otherwise
+    const busy = i => full(ev, plus(mon, i)); if (!ev?.length || !busy(5)) return { to: 5 };
+    if (!busy(6)) return { to: 6, why: 'Your Saturday is full, so the long run is on Sunday.' };
+    for (const i of [4, 3, 2]) if (!busy(i)) return { to: i, why: `Your weekend is full, so the long run is on ${DAYS[i]}.` };
+    return { to: 5 };
+  }
+  // One line on when to train, only when something this evening gets in the way, or takes up most of a weekend day.
+  function fit(ev, d, now, km, gymToo) {
+    const need = (km ? km * 7 + 15 : 0) + (gymToo ? 70 : 0), week = dow(d) < 5, endOf = x => x.ed > d ? 1440 : mins(x.e), e = timed(ev, d, now).filter(x => !x.free && x.s >= now && mins(x.s) < 1320 && 1230 - endOf(x) < need && ((mins(x.s) >= 960 && endOf(x) > 1050) || (!week && mins(x.s) >= 480 && endOf(x) >= 960)))[0]; if (!e) return '';
+    const start = mins(e.s), t = mins(now), from = Math.max(t, week ? 1050 : 360, ...timed(ev, d).filter(x => !x.free && x !== e && mins(x.s) < start && endOf(x) <= start).map(endOf)), name = `You've got ${e.t} at ${hour(e.s)}`, by = start - 30, clockOf = m => hour(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+    if (by - from >= need) return `${name}, so finish training by ${clockOf(by)}.`;
+    if (t < 480) return `${name}, so train this morning.`;
+    return `${name}, so it's tight tonight. Fit it in earlier if you can, or leave it for tomorrow.`;
+  }
   // Everything for one day's call. Shared by the app and the morning message, so they always agree.
-  // x: { day, rec, runs: [{ date, v, sec }], runGoal, plan: { monday: [km, long] }, gymGoal (null for none), gym: [{ date, group, ex, n }] newest first }
+  // x: { day, rec, runs: [{ date, v, sec }], runGoal, plan: { monday: [km, long] }, gymGoal (null for none), gym: [{ date, group, ex, n }] newest first, events }
   function day(x) {
     const t = x.day, mon = plus(t, -dow(t)), inWk = l => l.date >= mon && l.date < plus(mon, 7), pl = x.plan?.[mon], km = d => sum(x.runs.filter(l => l.date === d).map(l => l.v));
     const ready = readiness(x.rec, t), longDone = !!pl?.[1] && Math.max(0, ...x.runs.filter(inWk).map(l => l.v)) >= pl[1];
     const paces = x.runs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
-    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
+    const move = longDayFor(x.events, mon);
+    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
+    if (move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
     const g = x.gymGoal == null ? null : gym({ day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
     return { ready, s, gym: g };
   }
@@ -146,6 +173,6 @@
       : ['Same again', `Good week. Repeat it, with ${next ? `${next} km of running` : 'the same training'}.`];
     return { mon: x.mon, ...w, goal, long: pl?.[1] || 0, gymGoal: x.gymGoal, usualKm: usual('km'), usualSleep: usual('sleep'), usualSteps: usual('steps'), usualKcal: usual('kcal'), kgChange: kg, patterns, nightsTotal: nights.length, tip, any: !!(w.runs || w.gym || w.nights || w.foodDays) };
   }
-  root.Coach = { day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
+  root.Coach = { timed, onDay, full, fit, hour, day, split, week, baseline, muscle, review, readiness, session, clock, group, workoutGroup, gym };
   if (typeof module !== 'undefined') module.exports = root.Coach;
 })(typeof window !== 'undefined' ? window : globalThis);

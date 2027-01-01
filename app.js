@@ -63,7 +63,7 @@ let S, tab = 'today', lift = '';
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start fresh below */ }
 if (!S || S.v !== 1) S = seed();
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); clearTimeout(save.t); save.t = setTimeout(keepMorning, 3000); } catch { toast('Could not save. Your phone storage may be full.'); }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); clearTimeout(save.t); save.t = setTimeout(() => { keepMorning(); keepBackup(); }, 3000); } catch { toast('Could not save. Your phone storage may be full.'); }
 }
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2600); }
 
@@ -153,8 +153,82 @@ const runT = () => S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }
 const gymToday = () => S.workouts.some(w => w.date === today()) || S.logs.some(l => l.t === 'gym' && l.date === today());
 // What the coach rules need, from your data. Used for today's call, the weekly review and the morning message.
 const gymAll = () => [...S.workouts.map(w => ({ date: w.date, group: Coach.workoutGroup(w.ex), ex: w.ex })), ...S.logs.filter(l => l.t === 'gym').map(l => ({ date: l.date, group: l.g || null, n: l.v }))].sort((a, b) => a.date < b.date ? 1 : -1);
-const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll() });
+const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll(), events: G.cal?.events });
 const todayCall = () => Coach.day(inputs());
+/* ---- calendar: read-only, refreshed when you open the app ---- */
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone, nowHM = () => new Date().toTimeString().slice(0, 5), calPath = x => `/calendar?day=${today()}&tz=${encodeURIComponent(zone())}${x || ''}`;
+const gotCal = o => { G.cal = { on: o.on, bad: o.bad, events: o.events || [], at: Date.now() }; saveG(); bg(); };
+async function loadCal(fresh) {
+  if (!G.url || (!fresh && (!navigator.onLine || Date.now() - (G.cal?.at || 0) < 6e5))) return;
+  try { gotCal(await call(calPath(fresh ? '&fresh=1' : ''))); if (fresh) toast(G.cal.on ? 'Calendar is up to date' : 'No calendar connected yet'); } catch (e) { if (G.cal?.on || fresh) { G.cal = { ...G.cal, err: e instanceof TypeError ? 'Couldn\'t reach your calendar.' : e.message }; saveG(); bg(); } if (fresh) toast(G.cal.err); }
+}
+const evTime = (x, d) => x.all || (x.d < d && x.ed > d) ? 'All day' : x.d < d ? `Until ${Coach.hour(x.e)}` : Coach.hour(x.s);
+const evRow = (x, d) => `<li><span class="num">${evTime(x, d)}</span><span>${esc(x.t)}</span></li>`;
+function todayEvents(s, gym) {
+  const t = today(), now = nowHM(), ev = Coach.onDay(G.cal?.events, t).filter(x => x.all || x.ed > t || x.e > now || x.s >= now); if (!ev.length) return '';
+  const tip = s.km || gym ? Coach.fit(G.cal.events, t, now, s.km, !!gym) : '';
+  return `<section class="card"><ul class="ev">${ev.slice(0, 4).map(x => evRow(x, t)).join('')}</ul>${ev.length > 4 ? `<p class="mute">${ev.length - 4} more today</p>` : ''}${tip ? `<p class="evtip">${esc(tip)}</p>` : ''}</section>`;
+}
+function comingUp() {
+  const days = [...Array(7)].map((_, i) => add(today(), i + 1)).map(d => [d, Coach.onDay(G.cal?.events, d)]).filter(x => x[1].length);
+  return days.length ? `<h2>Coming up</h2><section class="card">${days.map(([d, ev]) => `<div class="evday"><h3>${nice(d)}</h3><ul class="ev">${ev.slice(0, 5).map(x => evRow(x, d)).join('')}</ul>${ev.length > 5 ? `<p class="mute">${ev.length - 5} more</p>` : ''}</div>`).join('')}</section>` : '';
+}
+function calCard() {
+  if (!G.url) return '';
+  const c = G.cal || {}, n = c.events?.length || 0, err = c.bad ? 'The CALENDAR_URL in Cloudflare isn\'t a private calendar link.' : c.err;
+  return `<div class="card"><h3>Calendar</h3>${err ? `<p style="color:var(--bad);margin-top:4px">${esc(err)}</p>` : ''}${c.on ? `<p class="mute num">Connected, read-only. ${n} ${n === 1 ? 'event' : 'events'} in the next two weeks. Your coach sees their names and times.</p><div class="btns"><button class="main" data-a="calGet">Refresh</button><button data-a="calAdd">Add another</button><button class="text" data-a="calOff">Disconnect</button></div>`
+    : `<p class="mute">Shows your events and plans training around them. It can't change your calendar.</p><ol class="mute" style="padding-left:20px;margin:8px 0"><li>On a computer, open Google Calendar, then Settings.</li><li>Under "Settings for my calendars", pick your calendar.</li><li>Copy "Secret address in iCal format". Anyone with it can read your calendar, so don't share it.</li><li>In Cloudflare, add it as a secret named CALENDAR_URL, next to your Garmin key. Or paste it here.</li></ol><div class="btns"><button class="main" data-a="calGet">Check connection</button><button data-a="calAdd">Paste link</button></div>`}</div>`;
+}
+/* ---- automatic backup, to your own Cloudflare account ---- */
+if (!G.id) { G.id = uid() + uid(); saveG(); }
+const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches, FIVE = 3e5;
+async function squash(text, way) {
+  const S2 = way === 'un' ? window.DecompressionStream : window.CompressionStream, b = way === 'un' ? text : new TextEncoder().encode(text);
+  if (!S2) return b; return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new S2('gzip'))).arrayBuffer());
+}
+let backing = false;
+async function keepBackup(now) { // on by itself in the home screen app; a browser tab has to ask, so it can't replace the phone's copy
+  if (!G.url || backing || !(now || installed() || G.bkOn)) return;
+  const wait = FIVE - (Date.now() - (G.bk || 0)); if (!now && wait > 0) { clearTimeout(keepBackup.t); keepBackup.t = setTimeout(keepBackup, wait + 1000); return; }
+  if (G.other && !now) return; if (!now && !S.logs.length && !S.workouts.length && !S.food) return; // nothing worth keeping yet
+  backing = true;
+  try {
+    const q = new URLSearchParams({ id: G.id, day: today(), runs: S.logs.filter(l => l.t === 'run').length, workouts: S.workouts.length }); if (now === 'take' || G.take) q.set('take', '1');
+    const res = await fetch(`${G.url}/backup?${q}`, { method: 'POST', headers: { Authorization: 'Bearer ' + G.code, 'Content-Type': 'application/octet-stream' }, body: await squash(JSON.stringify(S)) }), o = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(o.error || 'The backup didn\'t work.');
+    if (o.mine) { G.bk = Date.now(); delete G.take; delete G.other; delete G.bkErr; if (now) { G.bkOn = 1; toast('Backed up'); } } else { G.other = o.list?.[0] || {}; if (now) toast('There\'s already a backup from another phone or browser'); }
+  } catch (e) { G.bkErr = e instanceof TypeError ? 'Couldn\'t reach Cloudflare. It will try again.' : e.message; if (now) toast(G.bkErr); }
+  backing = false; saveG(); if (tab === 'data') bg();
+}
+const ago = ts => `${iso(new Date(ts)) === today() ? 'today' : nice(iso(new Date(ts)))} at ${new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+function backupCard() {
+  const o = G.other;
+  return `<div class="card"><h3>Backup</h3>${G.url ? (o ? `<p style="margin-top:6px;font-weight:600">There's a backup from another phone or browser${o.at ? `, saved ${ago(o.at)} with ${o.workouts} workouts and ${o.runs} runs` : ''}.</p><p class="mute">Restore it to carry on here, or back up this one instead. The old copies are kept.</p><div class="btns"><button class="main" data-a="cloud">Restore it</button><button data-a="bkTake">Use this one instead</button></div>`
+    : `<p class="mute num">${G.bk ? `Backed up ${ago(G.bk)}.` : 'Not backed up yet.'} ${installed() || G.bkOn ? 'It saves by itself to your own Cloudflare account, and keeps two weeks of copies plus one a month.' : 'Open Blue Line from your home screen and it backs up by itself.'}</p>${G.bkErr ? `<p style="color:var(--bad)">${esc(G.bkErr)}</p>` : ''}<div class="btns"><button class="main" data-a="bkNow">Back up now</button><button data-a="cloud">Restore</button></div>`) : '<p class="mute">Everything is stored only on this phone. Connect Garmin below and it will back up by itself.</p>'}
+    <details><summary>Use a file instead</summary><p class="mute">${S.backup ? 'Last saved to a file ' + nice(S.backup) : 'Keep your own copy outside Cloudflare.'}</p><div class="btns"><button data-a="backup">Save to a file</button><button data-a="restore">Restore from a file</button></div></details></div>`;
+}
+function replaceAll(text, after) {
+  let o; try { o = JSON.parse(text); } catch { /* handled below */ }
+  if (!o || o.v !== 1 || !['goals', 'targets', 'habits', 'logs', 'workouts'].every(k => Array.isArray(o[k]))) throw new Error('That isn\'t a Blue Line backup.');
+  const d = $('#sheet'); if (d.open) d.close();
+  d.innerHTML = `<h3>Replace everything in the app?</h3><p class="mute">The backup has ${o.logs.length} logs and ${o.workouts.length} workouts. What's in the app now will be lost.</p><div class="btns"><button class="main" id="yes">Replace</button><button id="no">Cancel</button></div>`;
+  d.showModal(); $('#no').onclick = () => d.close();
+  $('#yes').onclick = () => { S = { ...seed(), ...o }; delete G.last; after?.(); saveG(); d.close(); commit(); toast('Backup restored'); };
+}
+async function cloudList() {
+  try {
+    const { list } = await call('/backup?id=' + G.id), d = $('#sheet'); if (!list.length) return toast('No backups yet');
+    d.innerHTML = `<h3>Restore a backup</h3><div class="picks">${list.map(x => `<button data-day="${esc(x.day)}"><span>${ago(x.at)}</span><span class="mute num">${x.workouts} workouts, ${x.runs} runs</span></button>`).join('')}</div><div class="btns"><button id="no">Cancel</button></div>`;
+    d.showModal(); d.scrollTop = 0; $('#no').onclick = () => d.close();
+    d.querySelectorAll('[data-day]').forEach(b => b.onclick = async () => {
+      try {
+        const res = await fetch(`${G.url}/backup?day=${b.dataset.day}`, { headers: { Authorization: 'Bearer ' + G.code } }); if (!res.ok) throw new Error((await res.json()).error);
+        let bytes = new Uint8Array(await res.arrayBuffer()); if (bytes[0] === 31 && bytes[1] === 139) bytes = await squash(bytes, 'un');
+        replaceAll(new TextDecoder().decode(bytes), () => { if (G.other) { G.take = 1; G.bkOn = 1; delete G.other; } });
+      } catch (e) { toast(e instanceof TypeError ? 'Couldn\'t connect. Try again.' : e.message); }
+    });
+  } catch (e) { toast(e instanceof TypeError ? 'Couldn\'t connect. Try again.' : e.message); }
+}
 /* ---- weekly review ---- */
 const lastWeek = () => Coach.week({ ...inputs(), mon: add(monday(today()), -7), food: Object.fromEntries(Object.keys(S.food || {}).map(d => [d, eaten(d)])), weight: S.weight, stepGoal: stepGoal() });
 let writing = false;
@@ -210,7 +284,7 @@ function facts(full) { // full: everything the PT review needs
     this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), gym_goal_sessions_a_week: S.targets.find(x => x.id === 'gym')?.goal,
     gym_review: { sessions_last_4_weeks: pr.sessions, longest_recent_break_days: pr.longest_break_days, sets_a_week_by_muscle: pr.sets, lift_trends_last_5_weeks_vs_before: pr.trends.slice(0, full ? 8 : 4).map(t => `${t.name}: ${t.now} ${t.unit} now, ${t.before} before`), main_focus: pr.focus.map(f => f.join(': ')) }, routines: full ? (S.routines || []).slice(0, 6).map(r => r.name + ': ' + r.ex.map(x => `${x.n} x${x.sets.length}`).join(', ')) : undefined,
     last_gym_sessions: byNewest().slice(0, full ? 5 : 3).map(w => ({ date: w.date, name: titleOf(w), sets: fullOf(w).slice(0, 7).map(([n, s]) => n + ': ' + working(s).slice(0, 5).map(x => setText(n, x)).join('; ')) })), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
-    recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), goal: race && { name: race.name, days_away: gap(t, race.date) } };
+    recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), calendar_next_7_days: G.cal?.events?.length ? [...Array(7)].flatMap((_, i) => { const d = add(t, i); return Coach.onDay(G.cal.events, d).slice(0, 5).map(x => `${nice(d)}, ${evTime(x, d)}: ${x.t}`); }).slice(0, 20) : undefined, goal: race && { name: race.name, days_away: gap(t, race.date) } };
 }
 async function note() { // one AI update per day, refreshed when a new run or last night's sleep arrives
   const last = S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1)[0], key = [today(), last?.gid || last?.id, S.rec?.[today()]?.sleep].join('|');
@@ -305,6 +379,7 @@ const views = {
     } else if (tired && !ran) h += `<section class="hero night">${art('night')}${warn}<h1>Rest today</h1><p class="say low">${esc(s.text)}${lifted ? '' : ' Leave the gym for another day too.'}</p></section>`;
     else if (gym) h += gymCard(true) + (ran ? '<p class="mute" style="margin:0 8px 12px">Today\'s run is done.</p>' : '');
     else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p>${!ran && !lifted && stepWeek().now && stepWeek().now < stepGoal() ? `<p class="say num" style="margin-top:10px">${big(stepWeek().now)} steps so far. A walk would be good.</p>` : ''}</section>`;
+    h += todayEvents(s, gym);
     const k = eaten(t), lw = add(monday(t), -7); if (S.weekSeen !== lw && lastWeek().any) h += `<button class="eat look" data-a="tab" data-id="week"><span>Your review of last week is ready</span><b>${icon('go')}</b></button>`;
     return h + `<button class="eat" data-a="tab" data-id="food"><span class="num">${k ? `${big(k)} kcal so far` : 'What have you eaten?'}</span><b>${icon('plus')}</b></button>`;
   },
@@ -353,7 +428,7 @@ const views = {
     const t = today(), mon = monday(t), ch = challenge(), next = S.goals.filter(g => g.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0];
     let h = `<h1>Plan</h1><div class="seg" role="group" aria-label="View"><button data-a="tab" data-id="plan" aria-pressed="true">Plan</button><button data-a="tab" data-id="progress" aria-pressed="false">Progress</button></div>`;
     if (next) { const left = gap(t, next.date); h += `<section class="card race"><p class="num"><span class="big">${left}</span> ${left === 1 ? 'day' : 'days'} to ${esc(next.name)}</p>${track(next)}</section>`; }
-    h += `<h2>This week</h2>` + S.targets.map(x => {
+    h += comingUp() + `<h2>This week</h2>` + S.targets.map(x => {
       const v = weekTotal(x.id, mon), goal = goalFor(x, mon), ok = v >= goal, pl = planned(x, mon), rw = x.id === 'run' ? runWeeks() : [0];
       return `<div class="card"><div class="row"><div><h3>${esc(x.name)}</h3><p class="mute num">${fmt(v)} of ${fmt(goal)} ${esc(x.unit)}${ok ? ', done' : ''}${pl?.[1] ? `. Long run ${fmt(pl[1])} km${longIn(mon) >= pl[1] ? ', done' : ''}` : ''}</p>${rw[0] > 1 ? `<p class="mute num">${rw[0]} weeks in a row, best ${rw[1]}</p>` : ''}</div><button data-a="log" data-id="${x.id}" aria-label="Log ${esc(x.name)}">Log</button></div><div class="bar ${ok ? 'ok' : ''}"><i style="width:${Math.min(100, v / goal * 100)}%"></i></div></div>`;
     }).join('');
@@ -401,7 +476,8 @@ const views = {
   data() {
     return `<h1>Settings</h1>
     <div class="card"><h3>Workouts</h3><p class="mute">To bring in Strong, export your workouts there as a CSV, then pick the file here. Days you've logged in this app are left alone.</p><p class="mute num">${S.workouts.length} workouts</p>${S.workouts.some(w => !w.full) ? '<p style="margin-top:8px;font-weight:600">Import your Strong file once more to get every set, not only your best ones.</p>' : ''}<div class="btns"><button class="main" data-a="strong">Import Strong CSV</button><button data-a="csv">Export CSV</button></div></div>
-    <div class="card"><h3>Backup</h3><p class="mute">Everything is stored only in this app on this phone. Clearing your browser data or removing the app can erase it.</p><p class="mute">${S.backup ? 'Last backup ' + nice(S.backup) : 'No backup yet'}</p><div class="btns"><button class="main" data-a="backup">Save backup</button><button data-a="restore">Restore backup</button></div></div>
+    ${backupCard()}
+    ${calCard()}
     ${morningCard()}
     ${garminCard()}
     <div class="card"><h3>Add to your home screen</h3><p class="mute">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open it in Chrome, tap the menu, then Add to Home screen.</p></div>`;
@@ -451,7 +527,7 @@ const commit = () => { save(); render(); };
 /* ---- forms ---- */
 function form(title, fields, onSave, onDelete) {
   const d = $('#sheet');
-  d.scrollTop = 0; d.innerHTML = `<form><h3>${esc(title)}</h3>${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.n}" type="${f.type || 'text'}" value="${esc(f.v)}" ${f.opt ? '' : 'required'} ${f.type === 'number' ? `inputmode="decimal" step="${f.step || 'any'}" min="${f.min ?? 0.1}" ${f.max ? `max="${f.max}"` : ''}` : 'maxlength="80"'} ${f.type === 'date' && f.max ? `max="${f.max}"` : ''}></label>`).join('')}
+  d.scrollTop = 0; d.innerHTML = `<form><h3>${esc(title)}</h3>${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.n}" type="${f.type || 'text'}" value="${esc(f.v)}" ${f.opt ? '' : 'required'} ${f.type === 'number' ? `inputmode="decimal" step="${f.step || 'any'}" min="${f.min ?? 0.1}" ${f.max ? `max="${f.max}"` : ''}` : `maxlength="${f.len || 80}"`} ${f.type === 'date' && f.max ? `max="${f.max}"` : ''}></label>`).join('')}
     <div class="btns"><button class="main">Save</button><button type="button" data-x="c">Cancel</button>${onDelete ? '<button type="button" class="bad" data-x="d">Delete</button>' : ''}</div></form>`;
   d.querySelector('form').onsubmit = e => { e.preventDefault(); const o = Object.fromEntries(new FormData(e.target)); d.close(); onSave(o); };
   d.querySelector('[data-x=c]').onclick = () => d.close();
@@ -519,17 +595,14 @@ const acts = {
     const days = new Set(all.map(w => w.date)); S.logs = S.logs.filter(l => !(l.t === 'gym' && days.has(l.date)));
     commit(); toast(fresh.length ? `Imported ${fresh.length} workouts` : old ? `Added every set to ${old} workouts` : all.length ? 'Nothing new to import' : 'No new workouts in that file');
   }),
+  calGet: () => loadCal(true),
+  calAdd: () => form('Calendar link', [{ n: 'url', label: 'Secret address in iCal format', len: 600, v: '' }], async o => { toast('Checking your calendar'); try { gotCal(await call(calPath(), { url: o.url.trim() })); toast('Calendar connected'); } catch (e) { toast(e instanceof TypeError ? 'Couldn\'t connect. Try again.' : e.message); } }),
+  calOff: async () => { try { const o = await call(calPath(), { off: true }); if (o.on) { toast('To disconnect, delete CALENDAR_URL in Cloudflare'); return; } delete G.cal; saveG(); render(); toast('Calendar disconnected'); } catch { toast('Couldn\'t connect. Try again.'); } },
+  bkNow: () => keepBackup(true), bkTake: () => keepBackup('take'), cloud: () => cloudList(),
   backup: async () => {
     if (await share(`blue-line-backup-${today()}.json`, JSON.stringify(S), 'application/json')) { S.backup = today(); commit(); }
   },
-  restore: () => pick('.json,application/json', text => {
-    let o; try { o = JSON.parse(text); } catch { /* handled below */ }
-    if (!o || o.v !== 1 || !['goals', 'targets', 'habits', 'logs', 'workouts'].every(k => Array.isArray(o[k]))) throw new Error('That file isn\'t a Blue Line backup.');
-    const d = $('#sheet');
-    d.innerHTML = `<h3>Replace everything in the app?</h3><p class="mute">The backup has ${o.logs.length} logs and ${o.workouts.length} workouts. What's in the app now will be lost.</p><div class="btns"><button class="main" id="yes">Replace</button><button id="no">Cancel</button></div>`;
-    d.showModal(); $('#no').onclick = () => d.close();
-    $('#yes').onclick = () => { S = { ...seed(), ...o }; delete G.last; saveG(); d.close(); commit(); toast('Backup restored'); };
-  })
+  restore: () => pick('.json,application/json', text => replaceAll(text))
 };
 async function share(name, text, type) {
   const f = new File([text], name, { type });
@@ -548,9 +621,9 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('submit', e => { const id = e.target.id; if (id !== 'askf' && id !== 'eatf') return; e.preventDefault(); const i = $(id === 'askf' ? '#ask' : '#ate'), q = i.value.trim(); if (!q) return; i.value = ''; id === 'askf' ? ask(q) : estimate(q); });
 document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 let shown = today();
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
 
-save(); if (location.hash === '#week') { history.replaceState(null, '', location.pathname); go('week'); } else render(); sync();
+save(); if (location.hash === '#week') { history.replaceState(null, '', location.pathname); go('week'); } else render(); sync(); loadCal();
 navigator.serviceWorker?.addEventListener('message', e => { if (['today', 'week'].includes(e.data?.tab) && !$('#sheet').open) go(e.data.tab); });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) {
