@@ -64,6 +64,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start 
 if (!S || S.v !== 1) S = seed();
 const weekly = () => { if (!S.runDays) { S.runDays = 3; const g = S.targets.find(y => y.id === 'gym'); if (g) g.goal = 5; } }; // once, for data from before run days existed: 5 gym, 3 runs
 weekly();
+if (!S.v2) { S.v2 = 1; if (!S.habits.some(h => /creatine/i.test(h.name))) S.habits.unshift({ id: 'creatine', name: 'Take creatine', freq: 7, since: today(), days: {} }); } // once: starts the daily checklist
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); clearTimeout(save.t); save.t = setTimeout(() => { keepMorning(); keepBackup(); }, 3000); } catch { toast('Could not save. Your phone storage may be full.'); }
 }
@@ -155,8 +156,58 @@ const runT = () => S.targets.find(y => y.id === 'run') || { id: 'run', goal: 0 }
 const gymToday = () => S.workouts.some(w => w.date === today()) || S.logs.some(l => l.t === 'gym' && l.date === today());
 // What the coach rules need, from your data. Used for today's call, the weekly review and the morning message.
 const gymAll = () => [...S.workouts.map(w => ({ date: w.date, group: Coach.workoutGroup(w.ex), ex: w.ex })), ...S.logs.filter(l => l.t === 'gym').map(l => ({ date: l.date, group: l.g || null, n: l.v }))].sort((a, b) => a.date < b.date ? 1 : -1);
-const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, runDays: S.runDays || 0, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll(), events: G.cal?.events });
+const inputs = () => ({ day: today(), rec: S.rec, runs: S.logs.filter(l => l.t === 'run'), runGoal: runT().goal, runDays: S.runDays || 0, plan: S.plan, gymGoal: S.targets.find(y => y.id === 'gym')?.goal ?? null, gym: gymAll(), events: allEvents() });
 const todayCall = () => Coach.day(inputs());
+/* ---- quick add, to-dos and plans you type in yourself ---- */
+// S.events: same shape as calendar events plus an id. S.todos: [{ id, t, d (date or null), done (date) }]
+function allEvents() {
+  const cal = G.cal?.events || [], k = x => x.t.toLowerCase() + x.d + (x.s || ''), have = new Set(cal.map(k));
+  return [...cal, ...(S.events || []).filter(x => !have.has(k(x)))].sort((a, b) => a.d + (a.s || '') < b.d + (b.s || '') ? -1 : 1);
+}
+function tidy() { const old = add(today(), -30); if (S.events) S.events = S.events.filter(x => x.ed >= old); if (S.todos) S.todos = S.todos.filter(x => !x.done || x.done >= old); }
+let flip = false; // tapped the preview to switch between a plan and a to-do
+function readQuick() { const v = $('#qa')?.value.trim(); if (!v) return null; const q = parseQuick(v, today()); if (flip) q.kind = q.kind === 'todo' ? 'event' : 'todo'; return q; }
+function quickHint() {
+  const q = readQuick(), e = $('#qh'); if (!e) return; if (!q) { e.innerHTML = ''; return; }
+  const day = q.d && (q.d === today() ? 'today' : q.d === add(today(), 1) ? 'tomorrow' : nice(q.d)), x = toEvent(q, today());
+  e.innerHTML = `<button type="button" data-a="flip"><b>${q.kind === 'todo' ? 'To-do' : 'Plan'}</b> ${esc(q.t)}${q.kind === 'todo' ? `${day ? `, ${day}` : ''}${q.time ? ` ${Coach.hour(q.time)}` : ''}` : `, ${x.d === today() ? 'today' : nice(x.d)}${x.ed > x.d && x.all ? ` to ${nice(x.ed)}` : ''}${x.s ? ` ${Coach.hour(x.s)}` : ', all day'}`}</button><span class="mute">Tap to make it a ${q.kind === 'todo' ? 'plan' : 'to-do'}</span>`;
+}
+function quickSave() {
+  const q = readQuick(); if (!q) return; flip = false; $('#qa').value = '';
+  if (q.kind === 'todo') (S.todos ??= []).push({ id: uid(), t: q.time ? `${q.t}, ${Coach.hour(q.time)}` : q.t, d: q.d }); else (S.events ??= []).push({ id: uid(), ...toEvent(q, today()) });
+  commit(); toast(q.kind === 'todo' ? (q.d && q.d > today() ? `To-do added for ${nice(q.d)}` : 'To-do added') : `Added for ${q.d === today() ? 'today' : nice(q.d || today())}`);
+}
+const quickForm = () => `<form class="add qf" id="qf"><input id="qa" maxlength="120" placeholder="Dinner Thursday 7, or buy milk" aria-label="Add a plan or a to-do" autocomplete="off" enterkeyhint="done"><button class="main" aria-label="Add">${icon('plus')}</button></form><div id="qh" aria-live="polite"></div>`;
+let allTodos = false;
+const openTodos = () => (S.todos || []).filter(x => !x.done).sort((a, b) => (a.d || '9') < (b.d || '9') ? -1 : 1), dueTodos = () => openTodos().filter(x => !x.d || x.d <= today());
+function todoCard() {
+  const t = today(), due = dueTodos(), later = openTodos().filter(x => x.d > t), did = (S.todos || []).filter(x => x.done === t); if (!due.length && !later.length && !did.length) return '';
+  const show = allTodos ? [...due, ...later] : due.slice(0, 3), more = due.length + later.length - show.length;
+  const row = x => `<li><button class="ck ${x.done ? 'on' : ''}" data-a="todo" data-id="${x.id}" aria-pressed="${!!x.done}" aria-label="${x.done ? 'Undo' : 'Done'}: ${esc(x.t)}">${x.done ? icon('ok') : ''}</button><button class="tx" data-a="editTodo" data-id="${x.id}"><span>${esc(x.t)}</span>${x.d && x.d !== t ? `<small class="mute">${x.d < t ? 'From ' + nice(x.d) : nice(x.d)}</small>` : ''}</button></li>`;
+  return `<section class="card"><h3>To do</h3><ul class="cks">${show.map(row).join('')}${did.slice(-3).map(row).join('')}</ul>${!show.length && !did.length ? '<p class="mute">Nothing due today.</p>' : ''}${more > 0 || allTodos ? `<button class="text" data-a="moreTodos">${allTodos ? 'Show less' : `${more} more`}</button>` : ''}</section>`;
+}
+/* ---- daily checklist: habits, ticked from Today ---- */
+const daily = () => S.habits.filter(h => h.freq >= 7), born = h => h.since || S.start;
+function fullDay(d) { const a = daily().filter(h => born(h) <= d); return a.length ? a.every(h => h.days[d]) : null; }
+function allStreak() { let n = 0, d = today(); if (!fullDay(d)) d = add(d, -1); while (fullDay(d)) { n++; d = add(d, -1); } return n; }
+function dailyCard() {
+  const t = today(), n = allStreak(), done = daily().filter(h => h.days[t]).length;
+  return `<section class="card"><div class="row"><div><h3>Every day</h3><p class="mute num">${daily().length ? `${done} of ${daily().length} done${n > 1 ? `. ${n} days in a row` : ''}` : 'Things you want to do each day'}</p></div><button class="text" data-a="editHabit">Add</button></div>
+    <ul class="cks">${[...S.habits].sort((a, b) => b.freq - a.freq).map(h => { const on = !!h.days[t], [k, u] = streak(h); return `<li><button class="ck ${on ? 'on' : ''}" data-a="habit" data-id="${h.id}" data-d="${t}" aria-pressed="${on}" aria-label="${esc(h.name)}">${on ? icon('ok') : ''}</button><button class="tx" data-a="editHabit" data-id="${h.id}"><span>${esc(h.name)}</span><small class="mute num">${h.freq < 7 ? `${habitWeek(h, monday(t))} of ${h.freq} this week` : k ? `${k} ${k === 1 ? u : u + 's'} in a row` : ''}</small></button></li>`; }).join('')}</ul></section>`;
+}
+/* ---- body photos: kept in this phone's own storage, never uploaded, backed up or shown to the AI ---- */
+let shots = null, shotsOpen = false, cmp = [null, null];
+const shotDB = (mode, f) => new Promise((ok, no) => { const r = indexedDB.open('blueline-photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id' }); r.onerror = () => no(r.error); r.onsuccess = () => { const t = r.result.transaction('p', mode), q = f(t.objectStore('p')); t.oncomplete = () => { r.result.close(); ok(q.result); }; t.onabort = t.onerror = () => { r.result.close(); no(t.error); }; }; });
+async function loadShots() { try { const a = await shotDB('readonly', s => s.getAll()); shots?.forEach(x => URL.revokeObjectURL(x.url)); shots = a.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : x.id < y.id ? -1 : 1).map(x => ({ ...x, url: URL.createObjectURL(new Blob([x.buf], { type: 'image/jpeg' })) })); } catch { shots = []; toast('Couldn\'t open your photos'); } bg(); }
+function shotsCard() {
+  let h = '<h2>Body photos</h2><section class="card">';
+  if (!shotsOpen) return h + '<p>See how you change over time. Photos are hidden until you open them.</p><p class="mute" style="margin-top:8px">They stay on this phone only. They\'re not uploaded, not in your backup, and the AI never sees them.</p><div class="btns"><button class="main" data-a="shots">Open photos</button></div></section>';
+  if (!shots) return h + '<p role="status">Opening</p></section>';
+  const pick = (x, i) => shots.find(s => s.id === cmp[i]) || (i ? shots[shots.length - 1] : shots[0]);
+  if (shots.length > 1) { const a = [pick(0, 0), pick(0, 1)]; h += `<div class="cmp">${a.map((x, i) => `<div><img src="${x.url}" alt="Photo from ${nice(x.date)}"><select data-cmp="${i}" aria-label="${i ? 'Second' : 'First'} photo">${shots.map(s => `<option value="${s.id}" ${s.id === x.id ? 'selected' : ''}>${nice(s.date).replace(/^\w+,? /, '')} ${s.date.slice(0, 4)}</option>`).join('')}</select></div>`).join('')}</div>`; const n = gap(a[0].date, a[1].date); if (n) h += `<p class="mute num" style="margin-top:8px">${Math.abs(n)} days apart</p>`; }
+  h += shots.length ? `<div class="grid">${[...shots].reverse().map(x => `<button data-a="shot" data-id="${x.id}" aria-label="Photo from ${nice(x.date)}"><img src="${x.url}" alt="" loading="lazy"><small class="num">${nice(x.date).replace(/^\w+,? /, '')}</small></button>`).join('')}</div>` : '<p class="mute">No photos yet. Every 2 to 4 weeks is plenty. Use the same spot, light and time of day so they compare fairly.</p>';
+  return h + '<div class="btns"><button class="main" data-a="addShot">Add photo</button><button data-a="shots">Hide</button></div><p class="mute" style="margin-top:12px">Only on this phone. Deleting the app deletes them, so save any you want to keep to your camera roll.</p></section>';
+}
 /* ---- calendar: read-only, refreshed when you open the app ---- */
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone, nowHM = () => new Date().toTimeString().slice(0, 5), calPath = x => `/calendar?day=${today()}&tz=${encodeURIComponent(zone())}${x || ''}`;
 const gotCal = o => { G.cal = { on: o.on, bad: o.bad, events: o.events || [], at: Date.now() }; saveG(); bg(); };
@@ -165,10 +216,10 @@ async function loadCal(fresh) {
   try { gotCal(await call(calPath(fresh ? '&fresh=1' : ''))); if (fresh) toast(G.cal.on ? 'Calendar is up to date' : 'No calendar connected yet'); } catch (e) { if (G.cal?.on || fresh) { G.cal = { ...G.cal, err: e instanceof TypeError ? 'Couldn\'t reach your calendar.' : e.message }; saveG(); bg(); } if (fresh) toast(G.cal.err); }
 }
 const evTime = (x, d) => x.all || (x.d < d && x.ed > d) ? 'All day' : x.d < d ? `Until ${Coach.hour(x.e)}` : Coach.hour(x.s);
-const evRow = (x, d) => `<li><span class="num">${evTime(x, d)}</span><span>${esc(x.t)}</span></li>`;
+const evRow = (x, d) => `<li><span class="num">${evTime(x, d)}</span>${x.id ? `<button class="evb" data-a="editEv" data-id="${x.id}">${esc(x.t)}</button>` : `<span>${esc(x.t)}</span>`}</li>`;
 function todayEvents(s, gym) {
-  const t = today(), now = nowHM(), ev = Coach.onDay(G.cal?.events, t).filter(x => x.all || x.ed > t || x.e > now || x.s >= now); if (!ev.length) return '';
-  const tip = s.km || gym ? Coach.fit(G.cal.events, t, now, s.km, !!gym) : '';
+  const t = today(), now = nowHM(), ev = Coach.onDay(allEvents(), t).filter(x => x.all || x.ed > t || x.e > now || x.s >= now); if (!ev.length) return '';
+  const tip = s.km || gym ? Coach.fit(allEvents(), t, now, s.km, !!gym) : '';
   return `<section class="card"><ul class="ev">${ev.slice(0, 4).map(x => evRow(x, t)).join('')}</ul>${ev.length > 4 ? `<p class="mute">${ev.length - 4} more today</p>` : ''}${tip ? `<p class="evtip">${esc(tip)}</p>` : ''}</section>`;
 }
 function calCard() {
@@ -248,7 +299,7 @@ function planTop() {
   const nx = all.find(r => r.km || r.gym), ks = planWeeks(), at = ks.indexOf(mon), goal = goalFor(runT(), mon), ran = weekTotal('run', mon), x = S.targets.find(y => y.id === 'gym');
   let h = '';
   if (nx) h += `<section class="next" ><p>Next up: ${whenIs(nx.d).toLowerCase() === 'today' ? 'today' : whenIs(nx.d)}</p>${nx.km ? `<h2>${runName(nx)}, ${fmt(nx.km)} km</h2><p class="num">${nx.pace && !nx.race ? `${Coach.clock(nx.pace)} /km or slower, about ${mm(nx.km * nx.pace)}` : 'At a pace where you can chat'}</p>${nx.gym ? `<p style="margin-top:4px">Then ${esc(nx.gym.toLowerCase())}</p>` : ''}` : `<h2>${esc(nx.gym)}</h2>${nx.g.lifts?.length ? `<p>${nx.g.lifts.length} exercises from last time</p>` : ''}`}<button data-a="sess" data-d="${nx.d}" data-k="${nx.km ? 'run' : 'gym'}">See what to do</button></section>`;
-  const km = all.filter(r => r.d >= mon && r.d <= add(mon, 6)).reduce((a, r) => a + r.km, 0), ev = d => Coach.onDay(G.cal?.events, d);
+  const km = all.filter(r => r.d >= mon && r.d <= add(mon, 6)).reduce((a, r) => a + r.km, 0), evs = allEvents(), ev = d => Coach.onDay(evs, d);
   h += `<section class="card wkc"><div class="wkh"><button class="icon" data-a="wk" data-v="-1" aria-label="Week before" ${wkAt <= -8 ? 'disabled' : ''}>${icon('back')}</button><div><h3>${at >= 0 ? `Week ${at + 1} of ${ks.length}` : wkAt === 0 ? 'This week' : wkAt < 0 ? `${-wkAt} ${wkAt === -1 ? 'week' : 'weeks'} ago` : 'Coming up'}</h3><p class="mute num">${nice(mon).replace(/^\w+,? /, '')} to ${nice(add(mon, 6)).replace(/^\w+,? /, '')}</p></div><button class="icon" data-a="wk" data-v="1" aria-label="Week after" ${wkAt >= lastWk() ? 'disabled' : ''}>${icon('next')}</button></div>
     <p class="num wks">${wkAt <= 0 ? `${fmt(ran)} of ${fmt(goal)} km` : `${fmt(km)} km`}${x ? `, ${wkAt <= 0 ? `${weekTotal('gym', mon)} of ${x.goal}` : all.filter(r => r.d >= mon && r.d <= add(mon, 6) && r.gym).length} gym` : ''}</p>${wkAt <= 0 ? `<div class="bar ${ran >= goal ? 'ok' : ''}"><i style="width:${Math.min(100, ran / goal * 100)}%"></i></div>` : ''}
     <ul class="days">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = add(mon, i), its = dayItems(by[d], d); return `<li class="${d === t ? 'now' : ''}"><div class="dd"><span>${'Mon Tue Wed Thu Fri Sat Sun'.split(' ')[i]}</span><b class="num">${D(d).getDate()}</b></div><div class="its">${its.map(q => q.open ? `<button class="it ${q.k}" data-a="sess" data-d="${d}" data-k="${q.open}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${icon('next')}</button>` : `<div class="it ${q.k} ${q.done ? 'done' : ''}"><span><b>${esc(q.t)}</b>${q.s ? `<small class="num">${esc(q.s)}</small>` : ''}</span>${q.done ? icon('ok') : ''}</div>`).join('')}${ev(d).slice(0, 3).map(e => `<p class="mute dev">${evTime(e, d)}: ${esc(e.t)}</p>`).join('')}</div></li>`; }).join('')}</ul>
@@ -283,7 +334,7 @@ async function fill() { // once: fetch older nights so the review has more than 
   try { for (const i of [1, 2, 3]) S.rec = { ...(await call('/recovery?date=' + add(today(), -14 * i))).days, ...S.rec }; G.filled = 1; saveG(); save(); bg(); } catch { /* next sync tries again */ }
 }
 /* ---- morning message ---- */
-const snapshot = () => { const from = add(today(), -60), wk = monday(today()), x = inputs(); return { runGoal: x.runGoal, runDays: x.runDays, gymGoal: x.gymGoal, hidden: (S.hidden || []).slice(-200), weeks: Object.fromEntries(Object.entries(S.plan || {}).filter(([d]) => d >= wk).sort().slice(0, 40)), runs: x.runs.filter(l => l.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 80).map(l => ({ gid: l.gid, date: l.date, v: l.v, sec: l.sec })), gym: x.gym.slice(0, 40).map(g => ({ date: g.date, group: g.group, n: g.n })) }; };
+const snapshot = () => { const from = add(today(), -60), wk = monday(today()), x = inputs(); return { runGoal: x.runGoal, runDays: x.runDays, gymGoal: x.gymGoal, hidden: (S.hidden || []).slice(-200), events: (S.events || []).filter(x => x.ed >= today()).slice(0, 60).map(({ id, ...x }) => x), todos: openTodos().slice(0, 30).map(x => ({ t: x.t, d: x.d })), weeks: Object.fromEntries(Object.entries(S.plan || {}).filter(([d]) => d >= wk).sort().slice(0, 40)), runs: x.runs.filter(l => l.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 80).map(l => ({ gid: l.gid, date: l.date, v: l.v, sec: l.sec })), gym: x.gym.slice(0, 40).map(g => ({ date: g.date, group: g.group, n: g.n })) }; };
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const phoneSub = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
 let sentPlan = '';
@@ -312,7 +363,7 @@ const clock12 = t => new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleT
 function morningCard() {
   if (!G.url) return '';
   return `<div class="card"><h3>Morning message</h3><p class="mute">${G.morning ? `On, every day at ${clock12(G.morning)}. If your sleep hasn't synced yet, it waits up to an hour. Your week ahead comes on Sundays at 6 pm.` : 'One notification a day with how you slept and what to do today, plus your week ahead on Sundays at 6 pm.'}</p>${G.mstop && !G.morning ? '<p style="margin-top:8px;font-weight:600">This stopped. Turn it on again to keep getting it.</p>' : ''}
-    <p class="mute" style="margin-top:8px">To write it, a copy of your running plan, recent run distances and gym days is kept in your own Cloudflare account.</p><div class="btns">${G.morning ? '<button class="main" data-a="mTest">Send one now</button><button data-a="mSet">Change time</button><button class="text" data-a="mOff">Turn off</button>' : '<button class="main" data-a="mSet">Turn on</button>'}</div></div>`;
+    <p class="mute" style="margin-top:8px">To write it, a copy of your running plan, recent run distances, gym days, to-dos and the plans you've added is kept in your own Cloudflare account.</p><div class="btns">${G.morning ? '<button class="main" data-a="mTest">Send one now</button><button data-a="mSet">Change time</button><button class="text" data-a="mOff">Turn off</button>' : '<button class="main" data-a="mSet">Turn on</button>'}</div></div>`;
 }
 function facts(full) { // full: everything the PT review needs
   const pr = ptFacts(), bl = baseline();
@@ -324,7 +375,7 @@ function facts(full) { // full: everything the PT review needs
     this_week: { run_so_far_km: +fmt(weekTotal('run', mon)), plan: pl(mon), gym_sessions: weekTotal('gym', mon) }, next_week_plan: pl(add(mon, 7)), gym_goal_sessions_a_week: S.targets.find(x => x.id === 'gym')?.goal,
     gym_review: { sessions_last_4_weeks: pr.sessions, longest_recent_break_days: pr.longest_break_days, sets_a_week_by_muscle: pr.sets, lift_trends_last_5_weeks_vs_before: pr.trends.slice(0, full ? 8 : 4).map(t => `${t.name}: ${t.now} ${t.unit} now, ${t.before} before`), main_focus: pr.focus.map(f => f.join(': ')) }, routines: full ? (S.routines || []).slice(0, 6).map(r => r.name + ': ' + r.ex.map(x => `${x.n} x${x.sets.length}`).join(', ')) : undefined,
     last_gym_sessions: byNewest().slice(0, full ? 5 : 3).map(w => ({ date: w.date, name: titleOf(w), sets: fullOf(w).slice(0, 7).map(([n, s]) => n + ': ' + working(s).slice(0, 5).map(x => setText(n, x)).join('; ')) })), weeks_running_in_a_row: rw[0], best_streak_weeks: rw[1],
-    recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), calendar_next_7_days: G.cal?.events?.length ? [...Array(7)].flatMap((_, i) => { const d = add(t, i); return Coach.onDay(G.cal.events, d).slice(0, 5).map(x => `${nice(d)}, ${evTime(x, d)}: ${x.t}`); }).slice(0, 20) : undefined, goal: race && { name: race.name, days_away: gap(t, race.date) } };
+    recent_runs: S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8).map(l => ({ date: l.date, km: +fmt(l.v), pace: pace(l).slice(2) || undefined, avg_hr: l.hr || undefined })), calendar_next_7_days: allEvents().length ? [...Array(7)].flatMap((_, i) => { const d = add(t, i); return Coach.onDay(allEvents(), d).slice(0, 5).map(x => `${nice(d)}, ${evTime(x, d)}: ${x.t}`); }).slice(0, 20) : undefined, goal: race && { name: race.name, days_away: gap(t, race.date) } };
 }
 async function note() { // one AI update per day, refreshed when a new run or last night's sleep arrives
   const last = S.logs.filter(l => l.t === 'run').sort((a, b) => a.date < b.date ? 1 : -1)[0], key = [today(), last?.gid || last?.id, S.rec?.[today()]?.sleep].join('|');
@@ -377,12 +428,13 @@ async function estimate(text, image) {
     mealForm({ n: o.name, k: o.kcal, p: o.protein }, `a rough guess, likely ${big(o.low)} to ${big(o.high)}`);
   } catch (e) { looking = false; render(); toast(e instanceof TypeError ? 'Couldn\'t reach the coach. Add it by hand.' : e.message); mealForm({ n: text }); }
 }
-async function shrink(file) { // a small JPEG is plenty for an estimate, and drops location data
+async function shrink(file, big) { // a small JPEG is plenty for an estimate, and drops location data
   const url = URL.createObjectURL(file);
   try {
     const im = new Image(); im.src = url; await im.decode();
-    const k = Math.min(1, 896 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    const k = Math.min(1, (big ? 1400 : 896) / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
     c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    if (big) return (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85))).arrayBuffer();
     return c.toDataURL('image/jpeg', 0.75);
   } finally { URL.revokeObjectURL(url); }
 }
@@ -419,7 +471,7 @@ const views = {
     } else if (tired && !ran) h += `<section class="hero night">${art('night')}${warn}<h1>Rest today</h1><p class="say low">${esc(s.text)}${lifted ? '' : ' Leave the gym for another day too.'}</p></section>`;
     else if (gym) h += gymCard(true) + (ran ? '<p class="mute" style="margin:0 8px 12px">Today\'s run is done.</p>' : '');
     else h += `<section class="hero rest">${art('rest')}<h1>${ran && lifted ? 'All done today' : ran ? 'Run done' : lifted ? 'Gym done' : 'Rest day'}</h1><p class="say">${esc(ran || !lifted ? s.text : 'Nice work. Nothing else needed today.')}</p>${!ran && !lifted && stepWeek().now && stepWeek().now < stepGoal() ? `<p class="say num" style="margin-top:10px">${big(stepWeek().now)} steps so far. A walk would be good.</p>` : ''}</section>`;
-    h += todayEvents(s, gym);
+    h += quickForm() + todayEvents(s, gym) + todoCard() + dailyCard();
     if (D(t).getDay() === 0) h += `<button class="eat look" data-a="tab" data-id="ahead"><span>Your week ahead</span><b>${icon('go')}</b></button>`;
     const tm = Coach.project(inputs(), add(t, 1))[1]; h += `<button class="eat look" data-a="tab" data-id="plan"><span><small class="mute">Tomorrow</small><br>${esc([tm.km ? `${runName(tm)}, ${fmt(tm.km)} km` : '', tm.gym].filter(Boolean).join(' and ') || 'Rest day')}</span><b>${icon('go')}</b></button>`;
     const k = eaten(t), lw = add(monday(t), -7); if (S.weekSeen !== lw && lastWeek().any) h += `<button class="eat look" data-a="tab" data-id="week"><span>Your review of last week is ready</span><b>${icon('go')}</b></button>`;
@@ -513,6 +565,7 @@ const views = {
       h += `<div class="card"><label class="f" style="margin:0">Exercise<select id="lift">${names.map(n => `<option ${n === lift ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <p class="mute num" style="margin-top:12px">${text}</p>${line(pts, help ? 'kg of assistance' : body ? 'reps' : 'kg estimated one-rep max')}</div>`;
     } else h += `<p class="mute">Import your Strong history in Settings to see your lifts.</p>`;
+    h += shotsCard();
     if (S.logs.length) h += `<h2>Recent logs</h2>` + [...S.logs].sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 15).map(l => { const x = S.targets.find(y => y.id === l.t); return x ? `<div class="card row"><div><h3 class="num">${fmt(l.v)} ${esc(l.v === 1 ? x.unit.replace(/s$/, '') : x.unit)}</h3><p class="mute">${esc(x.name)}, ${nice(l.date)}${pace(l)}</p></div><button data-a="delLog" data-id="${l.id}">Delete</button></div>` : ''; }).join('');
     return h;
   },
@@ -556,14 +609,14 @@ function line(p, unit) {
 }
 // redraw after something in the background, but never under someone's typing
 function bg() { if (!$('#sheet').open && !(tab === 'gym' && S.active && /INPUT/.test(document.activeElement?.tagName))) render(); }
-const keep = ['ask', 'ate'];
+const keep = ['ask', 'ate', 'qa'];
 function render() {
   const old = keep.map(id => { const e = document.getElementById(id); return e && { id, v: e.value, f: document.activeElement === e }; }).filter(Boolean);
   $('#app').innerHTML = views[tab]();
   const cur = tab === 'progress' ? 'plan' : tab === 'week' ? 'coach' : tab === 'ahead' ? 'plan' : tab;
   $('#tabs').innerHTML = ['today', 'gym', 'food', 'coach', 'plan'].map(t => `<button data-a="tab" data-id="${t}" ${t === cur ? 'aria-current="page"' : ''}>${icon(t)}${cap(t)}</button>`).join('');
   for (const o of old) { const e = document.getElementById(o.id); if (e) { if (o.v) e.value = o.v; if (o.f) e.focus({ preventScroll: true }); } }
-  dock();
+  dock(); quickHint();
 }
 const commit = () => { save(); render(); };
 
@@ -594,7 +647,18 @@ const acts = {
   mSet: () => form('Morning message', [{ n: 'time', label: 'Time', type: 'time', v: G.morning || '07:00' }], o => setMorning(o.time)),
   mTest: () => setMorning(G.morning, true),
   mOff: async () => { try { const sub = await phoneSub(); await call('/morning', { off: true, endpoint: sub?.endpoint }); delete G.morning; delete G.mstop; sentPlan = ''; saveG(); render(); toast('Turned off'); } catch { toast('Couldn\'t connect. Try again.'); } },
-  habit: b => { const h = S.habits.find(x => x.id === b.dataset.id), d = b.dataset.d; h.days[d] ? delete h.days[d] : h.days[d] = 1; commit(); },
+  habit: b => { const h = S.habits.find(x => x.id === b.dataset.id), d = b.dataset.d, was = fullDay(today()); h.days[d] ? delete h.days[d] : h.days[d] = 1; commit(); if (!was && fullDay(today())) { const n = allStreak(); toast(n > 1 ? `All done. ${n} days in a row` : 'All done for today'); } },
+  flip: () => { flip = !flip; quickHint(); $('#qa').focus(); },
+  todo: b => { const x = S.todos.find(y => y.id === b.dataset.id); x.done ? delete x.done : x.done = today(); commit(); },
+  moreTodos: () => { allTodos = !allTodos; render(); },
+  editTodo: b => { const x = S.todos.find(y => y.id === b.dataset.id); form('Edit to-do', [{ n: 't', label: 'To do', v: x.t }, { n: 'd', label: 'Date (optional)', type: 'date', opt: 1, v: x.d || '' }], o => { x.t = o.t; x.d = o.d || null; commit(); }, () => { drop(S.todos, x); commit(); }); },
+  editEv: b => { const x = S.events.find(y => y.id === b.dataset.id); form('Edit plan', [{ n: 't', label: 'What', v: x.t }, { n: 'd', label: 'Date', type: 'date', v: x.d }, { n: 'ed', label: 'Last day, if it runs over several', type: 'date', opt: 1, v: x.all && x.ed > x.d ? x.ed : '' }, { n: 's', label: 'Starts (leave empty for all day)', type: 'time', opt: 1, v: x.s || '' }, { n: 'e', label: 'Ends', type: 'time', opt: 1, v: x.s ? x.e : '' }], o => {
+    const n = { id: x.id, ...toEvent({ t: o.t, d: o.d, ed: !o.s && o.ed > o.d ? o.ed : null, time: o.s || null, end: o.e || null }, today()) }; S.events[S.events.indexOf(x)] = n; commit(); }, () => { drop(S.events, x); commit(); }); },
+  shots: () => { shotsOpen = !shotsOpen; if (shotsOpen && !shots) loadShots(); render(); },
+  addShot: () => { const f = $('#file'); f.value = ''; f.accept = 'image/*'; f.onchange = async () => { if (!f.files[0]) return; let buf; try { buf = await shrink(f.files[0], true); } catch { toast('Couldn\'t open that photo'); return; }
+    form('Add photo', [{ n: 'date', label: 'Date', type: 'date', v: today(), max: today() }], async o => { try { await shotDB('readwrite', s => s.put({ id: uid(), date: o.date, buf })); await loadShots(); toast('Saved on this phone'); } catch { toast('Couldn\'t save. Your phone storage may be full.'); } }); }; f.click(); },
+  shot: b => { const x = shots.find(y => y.id === b.dataset.id), d = $('#sheet'), name = `photo-${x.date}.jpg`; d.innerHTML = `<h3>${nice(x.date)} ${x.date.slice(0, 4)}</h3><img class="one" src="${x.url}" alt="Photo from ${nice(x.date)}"><div class="btns"><button class="main" id="sv">Save to phone</button><button id="no">Close</button><button class="bad" id="rm">Delete</button></div>`; d.showModal(); d.scrollTop = 0;
+    $('#no').onclick = () => d.close(); $('#sv').onclick = () => share(name, x.buf, 'image/jpeg'); $('#rm').onclick = async e => { if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete'; return; } await shotDB('readwrite', s => s.delete(x.id)); d.close(); loadShots(); toast('Photo deleted'); }; },
   log: b => { const t = S.targets.find(x => x.id === b.dataset.id);
     form(`Log ${t.name.toLowerCase()}`, [{ n: 'v', label: t.unit, type: 'number', v: t.id === 'gym' ? 1 : '' }, { n: 'date', label: 'Date', type: 'date', v: today(), max: today() }], o => {
       S.logs.push({ id: uid(), t: t.id, date: o.date, v: +o.v });
@@ -635,7 +699,7 @@ const acts = {
     form('Week of ' + nice(w), [{ n: 'km', label: 'Total km', type: 'number', v: c[0] }, { n: 'long', label: 'Long run km (optional)', type: 'number', opt: 1, v: c[1] || '' }], o => { S.plan[w] = [+o.km, +o.long || 0]; commit(); }); },
   editHabit: b => { const h = S.habits.find(x => x.id === b.dataset.id);
     form(h ? 'Edit habit' : 'New habit', [{ n: 'name', label: 'Habit', v: h?.name }, { n: 'freq', label: 'Days a week', type: 'number', step: 1, min: 1, max: 7, v: h?.freq || 7 }],
-      o => { o.freq = +o.freq; h ? Object.assign(h, o) : S.habits.push({ id: uid(), days: {}, ...o }); commit(); }, h && (() => { drop(S.habits, h); commit(); })); },
+      o => { o.freq = +o.freq; h ? Object.assign(h, o) : S.habits.push({ id: uid(), since: today(), days: {}, ...o }); commit(); }, h && (() => { drop(S.habits, h); commit(); })); },
   strong: () => pick('.csv,text/csv,text/plain', text => {
     const mine = new Set(S.workouts.filter(w => w.app).map(w => w.date)), hide = new Set(S.hideW || []);
     const have = new Set(S.workouts.map(w => w.key)), all = parseStrong(text).filter(w => !mine.has(w.date) && !hide.has(w.key)), fresh = all.filter(w => !have.has(w.key)), seen = new Set(all.map(w => w.key)); // a day logged here wins over Strong
@@ -668,13 +732,14 @@ function pick(accept, fn) {
   f.click();
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) acts[b.dataset.a](b); });
-document.addEventListener('submit', e => { const id = e.target.id; if (id !== 'askf' && id !== 'eatf') return; e.preventDefault(); const i = $(id === 'askf' ? '#ask' : '#ate'), q = i.value.trim(); if (!q) return; i.value = ''; id === 'askf' ? ask(q) : estimate(q); });
-document.addEventListener('change', e => { if (e.target.id === 'lift') { lift = e.target.value; render(); } });
+document.addEventListener('submit', e => { const id = e.target.id; if (id === 'qf') { e.preventDefault(); quickSave(); return; } if (id !== 'askf' && id !== 'eatf') return; e.preventDefault(); const i = $(id === 'askf' ? '#ask' : '#ate'), q = i.value.trim(); if (!q) return; i.value = ''; id === 'askf' ? ask(q) : estimate(q); });
+document.addEventListener('input', e => { if (e.target.id === 'qa') { if (!e.target.value) flip = false; quickHint(); } });
+document.addEventListener('change', e => { if (e.target.dataset.cmp) { cmp[+e.target.dataset.cmp] = e.target.value; render(); return; } if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 document.addEventListener('gesturestart', e => e.preventDefault()); // no pinch zoom on iPhone
 let shown = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
 
-save(); const from = location.hash.slice(1); if (['week', 'ahead'].includes(from)) { history.replaceState(null, '', location.pathname); go(from); } else render(); sync(); loadCal();
+tidy(); save(); const from = location.hash.slice(1); if (['week', 'ahead'].includes(from)) { history.replaceState(null, '', location.pathname); go(from); } else render(); sync(); loadCal();
 navigator.serviceWorker?.addEventListener('message', e => { if (['today', 'week', 'ahead'].includes(e.data?.tab) && !$('#sheet').open) go(e.data.tab); });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) {

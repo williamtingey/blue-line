@@ -27,7 +27,7 @@ export function composeWeek(me, day, rec, runs, events) { // Sunday evening
   return { title: 'Your week ahead', body: body.join(' '), tag: 'week', tab: 'ahead' };
 }
 export function compose(me, day, rec, runs, events, time) {
-  const { ready, s, gym } = Coach.day(inputs(me, day, rec, runs, events));
+  const p = me.plan || {}, { ready, s, gym } = Coach.day(inputs(me, day, rec, runs, events));
   const r = rec?.[day] || {}, body = [], hm = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
   if (r.hours) body.push(`You slept ${hm(r.hours)}${r.sleep ? `, score ${r.sleep}` : ''}.`); else if (r.sleep) body.push(`Sleep score ${r.sleep}.`); else body.push('No sleep data yet.');
   const more = ready.why.find(w => !/slept|sleep/i.test(w)); if (ready.level !== 'good' && more) body.push(more[0].toUpperCase() + more.slice(1) + '.');
@@ -35,13 +35,17 @@ export function compose(me, day, rec, runs, events, time) {
   if (!s.km && gym) { title = gym.title; if (gym.light) body.push('Go a bit lighter than usual.'); } else { body.push(s.text); if (gym) body.push(gym.group ? `Then ${gym.title.toLowerCase()} at the gym.` : 'Then the gym.'); }
   const on = Coach.timed(events, day, time), fit = s.km || gym ? Coach.fit(events, day, time, s.km, !!gym) : ''; if (fit) body.push(fit);
   else if (on.length) body.push(`On today: ${on.slice(0, 2).map(x => `${x.t}, ${Coach.hour(x.s)}`).join('; ')}${on.length > 2 ? `; ${on.length - 2} more` : ''}.`);
+  const due = (p.todos || []).filter(x => !x.d || x.d <= day); if (due.length) body.push(`To do: ${due.slice(0, 2).map(x => x.t).join('; ')}${due.length > 2 ? `; ${due.length - 2} more` : ''}.`);
   const mon = new Date(day + 'T00:00Z').getUTCDay() === 1; if (mon) body.push('Your review of last week is ready.');
   return { level: ready.level, msg: { title, body: body.join(' '), tag: 'morning', tab: mon ? 'week' : 'today' } };
 }
+const both = (a, b) => [...(a || []), ...(b || []).filter(x => !(a || []).some(y => y.d === x.d && (y.s || '') === (x.s || '') && y.t.toLowerCase() === x.t.toLowerCase()))].sort((x, y) => x.d + (x.s || '') < y.d + (y.s || '') ? -1 : 1);
 const clean = p => { // keep only what the message needs
   const day = d => /^\d{4}-\d\d-\d\d$/.test(d), n = v => Math.max(0, Math.min(1000, Number(v) || 0)), list = (a, k) => (Array.isArray(a) ? a : []).slice(0, k);
   return { runGoal: n(p?.runGoal), runDays: Math.min(7, Math.round(n(p?.runDays))), gymGoal: p?.gymGoal == null ? null : n(p.gymGoal), weeks: Object.fromEntries(Object.entries(p?.weeks || {}).filter(([d, v]) => day(d) && Array.isArray(v)).slice(0, 60).map(([d, v]) => [d, [n(v[0]), n(v[1])]])),
     runs: list(p?.runs, 80).filter(r => day(r?.date)).map(r => ({ gid: r.gid ? String(r.gid).slice(0, 30) : undefined, date: r.date, v: n(r.v), sec: Number(r.sec) || 0 })), hidden: list(p?.hidden, 200).map(x => String(x).slice(0, 30)),
+    todos: list(p?.todos, 30).filter(x => x && typeof x.t === 'string').map(x => ({ t: x.t.slice(0, 80), d: day(x.d) ? x.d : null })),
+    events: list(p?.events, 60).filter(x => x && typeof x.t === 'string' && day(x.d) && day(x.ed) && (x.all || (/^\d\d:\d\d$/.test(x.s) && /^\d\d:\d\d$/.test(x.e)))).map(x => ({ t: x.t.slice(0, 80), d: x.d, ed: x.ed, ...(x.all ? { all: 1 } : { s: x.s, e: x.e }) })),
     gym: list(p?.gym, 60).filter(g => day(g?.date)).map(g => ({ date: g.date, group: ['Push', 'Pull', 'Legs'].includes(g.group) ? g.group : null, n: n(g.n) || 1 })) };
 };
 export const makeMorning = ({ recovery, runs }) => class Morning {
@@ -103,8 +107,9 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
   async make(me, week) {
     const day = local(Date.now(), me.tz).date, since = new Date(Date.parse(day) - 60 * DAY).toISOString().slice(0, 10), end = new Date(Date.parse(day) + DAY).toISOString().slice(0, 10);
     const [a, b, c] = await Promise.allSettled([recovery(this.env, day), runs(this.env, new URLSearchParams({ start: 0, limit: 100, activityType: 'running', startDate: since, endDate: end })), this.events(day, me.tz, 3e5)]);
-    if (week) return { day, msg: composeWeek(me, day, a.value?.days, b.value?.runs, c.value || []) };
-    return { day, ...compose(me, day, a.value?.days, b.value?.runs, c.value || [], local(Date.now(), me.tz).time) };
+    const ev = both(c.value, me.plan?.events);
+    if (week) return { day, msg: composeWeek(me, day, a.value?.days, b.value?.runs, ev) };
+    return { day, ...compose(me, day, a.value?.days, b.value?.runs, ev, local(Date.now(), me.tz).time) };
   }
   async alarm() {
     const me = await this.db.get('me'); if (!me) return;
