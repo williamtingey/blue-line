@@ -339,7 +339,7 @@ function heads(w) { // a gentle note when legs land somewhere awkward
 function moveSess(from, to, k) {
   if (from === to) return; if (to < today()) return toast('That day has passed'); if (didThat(to, k)) return toast(k === 'run' ? 'You\'ve already run that day' : 'You\'ve already done gym that day');
   const w = ownWeek(monday(from)), a = (w[from] ??= {}), b = (w[to] ??= {}), x = a[k], y = b[k]; if (!x) return render(); // swaps if both days have one
-  b[k] = x; if (y) a[k] = y; else delete a[k]; commit(); toast(`${y ? 'Swapped with' : 'Moved to'} ${nice(to)}.${heads(w)}`);
+  b[k] = x; if (y) a[k] = y; else delete a[k]; moved = { [`s${to}${k}#1`]: `s${from}${k}#1`, [`s${from}${k}#1`]: `s${to}${k}#1` }; commit(); toast(`${y ? 'Swapped with' : 'Moved to'} ${nice(to)}.${heads(w)}`);
 }
 const daysLeft = mon => [0, 1, 2, 3, 4, 5, 6].map(i => add(mon, i)).filter(d => d >= today());
 const pickDay = (d, k) => form(`Move ${k === 'run' ? 'run' : 'gym'}`, [{ n: 'd', label: 'To', opts: daysLeft(monday(d)).map(x => [x, whenIs(x)]), v: d }], o => moveSess(d, o.d, k));
@@ -356,8 +356,9 @@ function dragDraw() {
 }
 function dragMove(e) { if (!drag) return; drag.px = e.clientX; drag.py = e.clientY; if (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) { drag.on = true; drag.el.classList.add('lift1'); requestAnimationFrame(dragDraw); } }
 function dragEnd(e) {
-  if (!drag) return; const { on, el, d, k, to } = drag; drag = null; el.classList.remove('lift1'); el.style.transform = ''; document.querySelectorAll('.days .over').forEach(q => q.classList.remove('over'));
+  if (!drag) return; const { on, el, d, k, to } = drag; drag = null; document.querySelectorAll('.days .over').forEach(q => q.classList.remove('over'));
   if (on) { dropped = Date.now(); if (e.type === 'pointerup' && to) moveSess(d, to, k); }
+  if (el.isConnected) { const at = el.style.transform; el.classList.remove('lift1'); el.style.transform = ''; if (at && !calm.matches) glide(el, { transform: at }); } // not moved: settle back
 }
 document.addEventListener('pointerdown', dragStart); document.addEventListener('pointermove', dragMove); document.addEventListener('pointerup', dragEnd); document.addEventListener('pointercancel', dragEnd);
 function planTop() {
@@ -708,11 +709,12 @@ function bg() { if (!drag && !$('#sheet').open && !(tab === 'gym' && S.active &&
 const keep = ['ask', 'ate', 'qa'];
 function render() {
   const old = keep.map(id => { const e = document.getElementById(id); return e && { id, v: e.value, f: document.activeElement === e }; }).filter(Boolean);
+  const was = flowBefore();
   $('#app').innerHTML = views[tab]();
   const cur = { plan: 'train', gym: 'train', progress: 'train', today: 'today', ahead: 'today', food: 'food' }[tab] || 'me';
   $('#tabs').innerHTML = [['today', 'today'], ['train', S.active ? 'gym' : 'plan'], ['food', 'food'], ['me', 'me']].map(([t, to]) => `<button data-a="tab" data-id="${to}" ${t === cur ? 'aria-current="page"' : ''}>${icon(t)}${cap(t)}</button>`).join('');
   for (const o of old) { const e = document.getElementById(o.id); if (e) { if (o.v) e.value = o.v; if (o.f) e.focus({ preventScroll: true }); } }
-  dock(); quickHint();
+  dock(); quickHint(); flowAfter(was);
 }
 const commit = () => { save(); render(); };
 
