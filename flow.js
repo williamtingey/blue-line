@@ -50,8 +50,24 @@ function flowAfter(was) {
     if (!calm.matches && !document.hidden) {
       const g = d.cloneNode(true), a = d.querySelectorAll('input, select'); g.querySelectorAll('input, select').forEach((e, i) => { e.value = a[i].value; }); g.querySelectorAll('[id]').forEach(e => e.removeAttribute('id')); g.removeAttribute('id');
       ghost?.remove(); const o = ghost = document.createElement('div'); o.className = 'ghost'; o.inert = true; o.setAttribute('aria-hidden', 'true'); o.append(g); document.body.append(o); g.scrollTop = top;
-      o.animate({ backgroundColor: ['#0009', '#0000'] }, { duration: 220, fill: 'forwards' }); g.animate({ transform: ['none', 'translateY(100%)'] }, { duration: 220, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' }).onfinish = () => { o.remove(); if (ghost === o) ghost = null; };
+      o.animate({ backgroundColor: ['#0009', '#0000'] }, { duration: 220, fill: 'forwards' }); g.animate({ transform: [d.style.transform || 'none', 'translateY(100%)'] }, { duration: 220, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' }).onfinish = () => { o.remove(); if (ghost === o) ghost = null; };
     }
-    shut();
+    d.style.transform = ''; shut();
   };
+}
+// Ways out of any sheet: an X that stays in view, a swipe down, or a tap outside. The last two don't throw away something half typed.
+{ const d = document.getElementById('sheet'), typed = () => [...d.querySelectorAll('input:not(#q), textarea')].some(e => e.type !== 'file' && e.value !== e.defaultValue);
+  const addX = () => { if (!d.firstElementChild || d.querySelector(':scope > .xw')) return; const w = document.createElement('div'); w.className = 'xw'; w.innerHTML = '<button type="button" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'; w.firstChild.onclick = () => d.close(); d.prepend(w); };
+  new MutationObserver(addX).observe(d, { childList: true }); addX();
+  const outside = e => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right); }; let down = false, t = null;
+  d.addEventListener('pointerdown', e => { down = outside(e); });
+  d.addEventListener('click', e => { if (down && outside(e) && !typed()) d.close(); down = false; });
+  d.addEventListener('touchstart', e => { const p = e.touches[0]; t = e.touches.length === 1 && d.scrollTop <= 0 && !outside({ target: e.target, clientX: p.clientX, clientY: p.clientY }) && !e.target.closest('input, select, textarea') ? { x: p.clientX, y: p.clientY, at: Date.now(), dy: 0, on: false } : null; }, { passive: true });
+  d.addEventListener('touchmove', e => {
+    if (!t) return; const y = e.touches[0].clientY - t.y, x = Math.abs(e.touches[0].clientX - t.x);
+    if (!t.on) { if (y < -4 || x > 10) { t = null; return; } if (y < 6) return; t.on = true; }
+    if (e.cancelable) e.preventDefault(); t.dy = Math.max(0, y); d.style.transform = `translateY(${t.dy}px)`;
+  }, { passive: false });
+  const up = e => { if (!t) return; const { on, dy, at } = t; t = null; if (!on) return; if (e.type === 'touchend' && !typed() && (dy > 110 || (dy > 40 && dy / (Date.now() - at) > .5))) return d.close(); const was = d.style.transform; d.style.transform = ''; if (!calm.matches) glide(d, { transform: was }); };
+  d.addEventListener('touchend', up); d.addEventListener('touchcancel', up);
 }
