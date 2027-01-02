@@ -190,6 +190,8 @@ function li(t, sub, o) {
   const on = o.tick?.[2], words = `<span class="${o.big ? 'bigt' : ''}">${esc(t)}</span>${sub ? `<small class="num">${esc(sub)}</small>` : ''}`;
   return `<li class="${on ? 'on' : ''}">${o.act ? `<button class="tx" ${o.act}>${words}</button>` : `<div class="tx">${words}</div>`}${o.tick ? `<button class="ck ${on ? 'on' : ''}" data-a="${o.tick[0]}" ${o.tick[1]} aria-pressed="${!!on}" aria-label="${on ? 'Undo' : 'Done'}: ${esc(t)}">${on ? icon('ok') : ''}</button>` : o.side ? `<span class="side num">${esc(o.side)}</span>` : ''}</li>`;
 }
+// Weekdays: gym in the morning, run in the afternoon. Weekends: one thing, whenever suits.
+const isWeek = d => D(d).getDay() % 6 > 0, partOf = d => isWeek(d) ? ['Morning. ', 'Afternoon. '] : ['', ''];
 function trainRows(r, call) {
   const t = today(), out = []; let n = 0, done = 0;
   if (S.active?.mode === 'live') out.push(li(S.active.name || 'Workout', 'In progress. Tap to go back to it', { big: 1, act: 'data-a="tab" data-id="gym"' }));
@@ -198,8 +200,11 @@ function trainRows(r, call) {
   for (const w of lifts) { n++; done++; out.push(li(titleOf(w), `${Object.keys(w.ex).length} exercises`, { big: 1, act: `data-a="past" data-k="${esc(w.key)}"`, tick: ['past', `data-k="${esc(w.key)}"`, 1] })); }
   for (const l of typed) { n++; done++; out.push(li('Gym', '', { big: 1, tick: ['undoGym', `data-id="${l.id}"`, 1] })); }
   const see = k => `data-a="sess" data-d="${t}" data-k="${k}"`, away = r.away ? 'Optional, you\'re away. ' : '';
-  if (r.km) { n++; out.push(li(`${runName(r)}, ${fmt(r.km)} km`, away + (r.pace && !r.race ? `${Coach.clock(r.pace)} /km or slower, about ${mm(r.km * r.pace)}` : 'At a pace where you can chat'), { big: 1, act: see('run'), tick: ['didRun', `data-v="${r.km}"`] })); }
-  if (r.gym && S.active?.mode !== 'live') { n++; const L = r.g.lifts || []; out.push(li(r.gym, away + (L.length ? `${L.length} ${L.length === 1 ? 'exercise' : 'exercises'}, starting with ${L[0].name.replace(/ \(.*/, '').toLowerCase()}` : 'Pick a routine or start empty'), { big: 1, act: see('gym'), tick: ['gymDone', `data-g="${r.g.group || ''}"`] })); }
+  const when = partOf(t), todo = [() => {
+    if (r.gym && S.active?.mode !== 'live') { n++; const L = r.g.lifts || []; out.push(li(r.gym, away + when[0] + (L.length ? `${L.length} ${L.length === 1 ? 'exercise' : 'exercises'}, starting with ${L[0].name.replace(/ \(.*/, '').toLowerCase()}` : 'Pick a routine or start empty'), { big: 1, act: see('gym'), tick: ['gymDone', `data-g="${r.g.group || ''}"`] })); }
+  }, () => {
+    if (r.km) { n++; out.push(li(`${runName(r)}, ${fmt(r.km)} km`, away + when[1] + (r.pace && !r.race ? `${Coach.clock(r.pace)} /km or slower, about ${mm(r.km * r.pace)}` : 'At a pace where you can chat'), { big: 1, act: see('run'), tick: ['didRun', `data-v="${r.km}"`] })); }
+  }]; for (const f of isWeek(t) ? todo : todo.reverse()) f();
   if (!out.length) out.push(li(call.ready.level === 'tired' ? 'Rest today' : 'Rest day', call.ready.level === 'tired' ? 'A walk or some stretching is plenty. Skip the gym too.' : call.s.text, { big: 1 }));
   return { html: out.join(''), n, done };
 }
@@ -316,7 +321,7 @@ function dayItems(r, d) { // what was done on this day, and what's still to do
   const t = today(), out = S.logs.filter(l => l.t === 'run' && l.date === d).map(l => ({ k: 'run', t: `${fmt(l.v)} km run`, s: pace(l).slice(2), done: 1 }));
   for (const w of S.workouts.filter(w => w.date === d)) out.push({ k: 'gym', t: titleOf(w), s: `${Object.keys(w.ex).length} exercises`, done: 1 });
   for (const l of S.logs.filter(l => l.t === 'gym' && l.date === d)) out.push({ k: 'gym', t: 'Gym', done: 1 });
-  if (d >= t && r) { const away = r.away ? 'Optional, you\'re away. ' : ''; if (r.km) out.push({ k: r.long ? 'long' : 'run', t: runName(r), s: away + runSub(r), open: 'run' }); if (r.gym) out.push({ k: 'gym', t: r.gym, s: away + (r.g.lifts?.length ? r.g.lifts.slice(0, 2).map(l => l.name.replace(/ \(.*/, '')).join(', ') + (r.g.lifts.length > 2 ? ` and ${r.g.lifts.length - 2} more` : '') : ''), open: 'gym' }); }
+  if (d >= t && r) { const away = r.away ? 'Optional, you\'re away. ' : ''; const when = partOf(d), add1 = [() => { if (r.gym) out.push({ k: 'gym', t: r.gym, s: away + when[0] + (r.g.lifts?.length ? r.g.lifts.slice(0, 2).map(l => l.name.replace(/ \(.*/, '')).join(', ') + (r.g.lifts.length > 2 ? ` and ${r.g.lifts.length - 2} more` : '') : ''), open: 'gym' }); }, () => { if (r.km) out.push({ k: r.long ? 'long' : 'run', t: runName(r), s: away + when[1] + runSub(r), open: 'run' }); }]; for (const f of isWeek(d) ? add1 : add1.reverse()) f(); }
   if (!out.length) out.push({ k: 'rest', t: d < t ? 'Nothing logged' : 'Rest' });
   return out;
 }
@@ -493,7 +498,7 @@ const views = {
     h += `<ul class="list">${tr.html}${ev.slice(0, 5).map((x, i) => li(x.t, tip.startsWith(`You've got ${x.t} at `) ? cap(tip.replace(/^.*?, so /, '').replace(/^it's/, 'It\'s')) : '', { side: evTime(x, t), act: x.id ? `data-a="editEv" data-id="${x.id}"` : '' })).join('')}${show.map(todo).join('')}${hs.map(x => { const [k, u] = streak(x); return li(x.name, x.freq < 7 ? `${habitWeek(x, monday(t))} of ${x.freq} this week` : k > 1 ? `${k} ${u}s in a row` : '', { act: `data-a="editHabit" data-id="${x.id}"`, tick: ['habit', `data-id="${x.id}" data-d="${t}"`, !!x.days[t]] }); }).join('')}${did.slice(-4).map(todo).join('')}</ul>`;
     if (hid > 0 || allTodos) h += `<button class="text" data-a="moreTodos">${allTodos ? 'Show less' : `${hid} more to-${hid === 1 ? 'do' : 'dos'}`}</button>`;
     const tm = Coach.project(inputs(), add(t, 1))[1], k = eaten(t), lw = add(monday(t), -7);
-    h += `<nav class="lnks" aria-label="More">${link('food', 'Food', k ? `${big(k)} kcal` : 'Nothing yet')}${link('plan', 'Tomorrow', [tm.km ? `${fmt(tm.km)} km` : '', tm.gym].filter(Boolean).join(', ') || 'Rest')}${link('drinks', 'Drinks', `${nightsN(drNights(t.slice(0, 4)))} this year`)}${D(t).getDay() === 0 ? link('ahead', 'Your week ahead') : ''}${S.weekSeen !== lw && lastWeek().any ? link('week', 'Last week\'s review') : ''}</nav>`;
+    h += `<nav class="lnks" aria-label="More">${link('food', 'Food', k ? `${big(k)} kcal` : 'Nothing yet')}${link('plan', 'Tomorrow', [tm.gym, tm.km ? `${fmt(tm.km)} km` : ''].filter(Boolean).join(', ') || 'Rest')}${link('drinks', 'Drinks', `${nightsN(drNights(t.slice(0, 4)))} this year`)}${D(t).getDay() === 0 ? link('ahead', 'Your week ahead') : ''}${S.weekSeen !== lw && lastWeek().any ? link('week', 'Last week\'s review') : ''}</nav>`;
     return h + quickForm();
   },
   me() {
@@ -539,7 +544,7 @@ const views = {
   ahead() {
     const w = Coach.ahead(inputs()), sun = D(today()).getDay() === 0, n = x => `${x} gym ${x === 1 ? 'session' : 'sessions'}`;
     let h = `${back(sun ? 'Week ahead' : 'Next 7 days', 'today')}<section class="kcal"><h2 class="tipt" style="margin-top:0">${w.off >= 4 ? `You're away ${w.off === 7 ? 'all week' : `${w.off} days`}` : w.km ? `${fmt(w.km)} km of running` : w.gym ? cap(n(w.gym)) : 'No training planned'}</h2><p class="num">${w.off >= 4 ? 'Training is optional. Do what suits the trip.' : [w.long ? `Long run on ${w.long.day}, ${fmt(w.long.km)} km.` : '', w.km && w.gym ? `${cap(n(w.gym))}.` : ''].filter(Boolean).join(' ')}</p></section><section class="card">`;
-    h += w.days.map(r => `<div class="evday"><h3>${nice(r.d)}</h3><p class="num">${[r.km ? `${r.long ? 'Long run' : 'Easy run'}, ${fmt(r.km)} km` : '', r.gym].filter(Boolean).map(esc).join('. ') || 'Rest'}${r.away && (r.km || r.gym) ? '. Optional, you\'re away' : ''}</p>${r.events.length ? `<ul class="ev">${r.events.slice(0, 5).map(x => evRow(x, r.d)).join('')}</ul>` : ''}${r.events.length > 5 ? `<p class="mute">${r.events.length - 5} more</p>` : ''}</div>`).join('');
+    h += w.days.map(r => `<div class="evday"><h3>${nice(r.d)}</h3><p class="num">${[r.gym, r.km ? `${r.long ? 'Long run' : 'Easy run'}, ${fmt(r.km)} km` : ''].filter(Boolean).map(esc).join('. ') || 'Rest'}${r.away && (r.km || r.gym) ? '. Optional, you\'re away' : ''}</p>${r.events.length ? `<ul class="ev">${r.events.slice(0, 5).map(x => evRow(x, r.d)).join('')}</ul>` : ''}${r.events.length > 5 ? `<p class="mute">${r.events.length - 5} more</p>` : ''}</div>`).join('');
     return h + `</section><p class="mute" style="margin:0 8px 14px">This is a guide. It changes each day with your sleep and what you've actually done.</p>${G.cal?.on ? '' : '<button class="text" data-a="tab" data-id="data">Connect your calendar to see events here</button>'}${lastWeek().any ? `<nav class="lnks">${link('week', 'Last week\'s review')}</nav>` : ''}`;
   },
   week() {

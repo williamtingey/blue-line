@@ -31,8 +31,9 @@ export function compose(me, day, rec, runs, events, time) {
   const r = rec?.[day] || {}, body = [], hm = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
   if (r.hours) body.push(`You slept ${hm(r.hours)}${r.sleep ? `, score ${r.sleep}` : ''}.`); else if (r.sleep) body.push(`Sleep score ${r.sleep}.`); else body.push('No sleep data yet.');
   const more = ready.why.find(w => !/slept|sleep/i.test(w)); if (ready.level !== 'good' && more) body.push(more[0].toUpperCase() + more.slice(1) + '.');
-  let title = s.title;
-  if (!s.km && gym) { title = gym.title; if (gym.light) body.push('Go a bit lighter than usual.'); } else { body.push(s.text); if (gym) body.push(gym.group ? `Then ${gym.title.toLowerCase()} at the gym.` : 'Then the gym.'); }
+  let title = s.title; const week = new Date(day + 'T00:00Z').getUTCDay() % 6 > 0;
+  if (s.km && gym && week) { title = `${gym.title}, then ${s.km} km`; body.push(`Gym this morning${gym.light ? ', a bit lighter than usual' : ''}. This arvo: ${s.title.toLowerCase()}. ${s.text}`); }
+  else if (!s.km && gym) { title = gym.title; if (gym.light) body.push('Go a bit lighter than usual.'); } else { body.push(s.text); if (gym) body.push(gym.group ? `Then ${gym.title.toLowerCase()} at the gym.` : 'Then the gym.'); }
   const on = Coach.timed(events, day, time), fit = s.km || gym ? Coach.fit(events, day, time, s.km, !!gym) : ''; if (fit) body.push(fit);
   else if (on.length) body.push(`On today: ${on.slice(0, 2).map(x => `${x.t}, ${Coach.hour(x.s)}`).join('; ')}${on.length > 2 ? `; ${on.length - 2} more` : ''}.`);
   const due = (p.todos || []).filter(x => !x.d || x.d <= day); if (due.length) body.push(`To do: ${due.slice(0, 2).map(x => x.t).join('; ')}${due.length > 2 ? `; ${due.length - 2} more` : ''}.`);

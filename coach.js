@@ -52,10 +52,11 @@
     if (w.doneToday || w.level === 'tired' || w.isLong || w.done >= w.goal) return null;
     if (w.dow === 6 && w.busy >= 6) return null; // trained every day since Monday, so one full day off
     const left = w.goal - w.done, room = [1, 2, 3, 4, 5, 6].filter(i => i > w.dow && i !== w.longDow && i !== (w.longDow >= 5 ? 6 : w.longDow + 1)).length; // gym days still to come, leaving out the long run and the day after it
-    if (w.runKm > 0 && left <= room) return null; // keep it for a day without a run while there's room
+    if (w.runKm > 0 && (w.dow >= 5 || left <= room)) return null; // one thing a day at weekends, and otherwise keep it for a day without a run while there's room
     const last = {}; for (const h of w.history) if (h.group && !last[h.group]) last[h.group] = h.date;
-    const longSoon = w.longLeft && w.dow >= 4, heavy = w.yesterday >= 10 || w.runKm >= 8;
-    const next = Object.keys(last).filter(g => !(g === 'Legs' && (longSoon || heavy))).sort((a, b) => last[a] < last[b] ? -1 : 1)[0];
+    // Upper body first: push and pull take turns. Legs once a week at most, on a day without a run and not just before the long one.
+    const legs = last.Legs && plus(last.Legs, 6) <= w.day && last.Legs < plus(w.day, -w.dow) && !(w.runKm > 0) && !(w.longLeft && w.dow >= 4) && w.yesterday < 10 && w.goal >= 3 && !w.race;
+    const upper = ['Push', 'Pull'].filter(g => last[g]).sort((a, b) => last[a] < last[b] ? -1 : 1)[0], next = legs ? 'Legs' : upper;
     if (!next) return { title: 'Gym', lifts: [] };
     const prev = w.history.find(h => h.group === next && h.ex && Object.keys(h.ex).length);
     return { title: next === 'Legs' ? 'Leg day' : next + ' day', group: next, date: prev?.date, light: w.level === 'ok', lifts: prev ? Object.entries(prev.ex).filter(([n]) => group(n)).slice(0, 5).map(([n, s]) => ({ name: n, best: /assisted/i.test(n) ? `${s[1]} reps, ${s[0]} kg help` : s[0] ? `${s[0]} kg x ${s[1]}` : `${s[1]} reps` })) : [] };
@@ -85,13 +86,14 @@
     trends.sort((a, b) => b.times - a.times);
     const focus = [], weeks = new Set(recent.map(w => Math.floor(ago(w.date) / 7))).size;
     if (recent.length && weeks < 4) focus.push(['Turn up every week', `You lifted in ${weeks} of the last 4 weeks. Regular sessions come before anything else here.`]);
-    if (lastLegs > 10 && ws.length) focus.push(['Train legs', `${lastLegs === Infinity ? 'There\'s no leg session in your history.' : `Your last leg work was ${lastLegs} days ago.`}${marathon ? ' Strong legs help you handle long runs, and one session a week is enough.' : ''}`]);
-    const light = MUSCLES.filter(m => sets[m] < 5 && !(lastLegs > 10 && /Quads|Hamstrings|Calves/.test(m))).sort((a, b) => sets[a] - sets[b]).slice(0, 2);
+    const light = MUSCLES.filter(m => sets[m] < 5 && !/Quads|Hamstrings|Calves|Glutes/.test(m)) // upper body comes first
+      .sort((a, b) => sets[a] - sets[b]).slice(0, 2);
     if (recent.length && light.length) focus.push([light.map((m, i) => i ? m.toLowerCase() : m).join(' and ') + ' could use more', light.map(m => sets[m] ? `${m}: about ${sets[m]} sets a week` : `${m}: none in the last 4 weeks`).join('. ') + '. Around 5 to 10 is a good range alongside running.']);
     const down = trends.filter(t => t.pct <= -5).slice(0, 2), flat = trends.filter(t => t.pct > -5 && t.pct < 1).slice(0, 2), up = trends.filter(t => t.pct >= 1).slice(0, 2), say = t => `${t.name}: best ${t.unit === 'kg' ? 'estimated 1-rep max ' : ''}${t.now} ${t.unit}, was ${t.before}`;
     const days = [...new Set(ws.map(w => ago(w.date)))].sort((a, b) => a - b), off = Math.max(0, ...days.slice(1).map((d, i) => days[i] <= 60 ? d - days[i] : 0));
     if (down.length) focus.push(['Build these back up', down.map(say).join('. ') + `. ${off >= 14 ? `That's normal after ${Math.round(off / 7)} weeks off, and it comes back faster than it took to build. ` : ''}Add a rep or a little weight each session.`]);
     else if (flat.length) focus.push(['These have stalled', flat.map(say).join('. ') + '. Try one extra rep per set before adding weight.']);
+    if (lastLegs > 14 && ws.length) focus.push(['Train legs', `${lastLegs === Infinity ? 'There\'s no leg session in your history.' : `Your last leg work was ${lastLegs} days ago.`}${marathon ? ' One session a week is enough to help you handle the long runs.' : ''}`]);
     return { sessions: recent.length, longest_break_days: off, sets, trends: trends.slice(0, 8), up: up.map(say), focus: focus.slice(0, 3) };
   }
   // Maintenance calories from what was eaten and how weight moved: 1 kg of body weight is about 7,700 kcal.
@@ -128,9 +130,11 @@
   }
   // One line on when to train, only when something this evening gets in the way, or takes up most of a weekend day.
   function fit(ev, d, now, km, gymToo) {
-    const need = (km ? km * 7 + 15 : 0) + (gymToo ? 70 : 0), week = dow(d) < 5, endOf = x => x.ed > d ? 1440 : mins(x.e), e = timed(ev, d, now).filter(x => !x.free && x.s >= now && mins(x.s) < 1320 && 1230 - endOf(x) < need && ((mins(x.s) >= 960 && endOf(x) > 1050) || (!week && mins(x.s) >= 480 && endOf(x) >= 960)))[0]; if (!e) return '';
+    const week = dow(d) < 5, early = week && gymToo && now < '12:00', need = (km ? km * 7 + 15 : 0) + (gymToo && !early ? 70 : 0), // weekday gym is in the morning
+      endOf = x => x.ed > d ? 1440 : mins(x.e), e = timed(ev, d, now).filter(x => !x.free && x.s >= now && mins(x.s) < 1320 && need && 1230 - endOf(x) < need && ((mins(x.s) >= 960 && endOf(x) > 1050) || (!week && mins(x.s) >= 480 && endOf(x) >= 960)))[0]; if (!e) return '';
     const start = mins(e.s), t = mins(now), from = Math.max(t, week ? 1050 : 360, ...timed(ev, d).filter(x => !x.free && x !== e && mins(x.s) < start && endOf(x) <= start).map(endOf)), name = `You've got ${e.t} at ${hour(e.s)}`, by = start - 30, clockOf = m => hour(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
-    if (by - from >= need) return `${name}, so finish training by ${clockOf(by)}.`;
+    if (by - from >= need) return `${name}, so finish ${early || !gymToo ? 'your run' : 'training'} by ${clockOf(by)}.`;
+    if (early) return `${name}, so run at lunch or straight after the gym.`;
     if (t < 480) return `${name}, so train this morning.`;
     return `${name}, so it's tight tonight. Fit it in earlier if you can, or leave it for tomorrow.`;
   }
@@ -146,7 +150,7 @@
     if (!race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
     if (s.km && away(x.events, t)) s.text += ' You\'re away, so it\'s optional.';
     const busy = new Set([...x.runs, ...x.gym].filter(inWk).map(l => l.date)).size;
-    const g = x.gymGoal == null || (race && dow(t) >= 2) ? null : gym({ busy, // no gym in the days before the marathon
+    const g = x.gymGoal == null || (race && dow(t) >= 2) ? null : gym({ busy, race, // no gym in the days before the marathon
       longDow: pl?.[1] ? move.to : 5, day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
     s.pace = easyPace(paces); s.race = race && /^Long/.test(s.title);
     return { ready, s, gym: g };
