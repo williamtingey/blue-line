@@ -439,12 +439,8 @@ function restWatch() { // called by the timer: keeps the server in step with the
   if (end && left > 4 && told !== end) { told = end; restSend({ id: Date.now(), secs: Math.round(left * 10) / 10, body: nextSet() }); }
   else if (told && (!end || (!document.hidden && left <= 3))) { told = null; if (!end || left > 0) restSend({ off: 1, id: Date.now() }); } // skipped, or you're already looking at it
 }
-async function restCard(show) { // a quiet card on the lock screen while you rest
-  try {
-    const reg = await navigator.serviceWorker.ready, end = S.active?.restEnd;
-    if (show) { if (restOn() && S.active?.mode === 'live' && end - Date.now() > 8000) await reg.showNotification(`Resting until ${new Date(end).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`, { body: nextSet(), tag: 'resting', silent: true, icon: 'icon-192.png', data: { tab: 'gym' } }); }
-    else for (const tag of ['rest', 'resting']) for (const n of await reg.getNotifications({ tag })) n.close();
-  } catch { /* not supported */ }
+async function restClear() { // back in the app: the "Rest over" notification has done its job
+  try { const reg = await navigator.serviceWorker.ready; for (const tag of ['rest', 'resting']) for (const n of await reg.getNotifications({ tag })) n.close(); } catch { /* not supported */ }
 }
 async function restTurnOn() { try { const sub = await getSub(); if (!sub) return; G.restOn = 1; saveG(); bg(); toast('On. It buzzes when your rest ends, even if your phone is locked.'); } catch (e) { toast(e instanceof TypeError ? 'Couldn\'t connect. Try again.' : e.message); } }
 const restSettings = () => !G.url ? '' : `<div class="card"><h3>Rest timer</h3><p class="mute">${restOn() ? 'On. When your rest ends you get a notification, even if your phone is locked or you\'re in another app.' : 'Get a notification when your rest ends, even if your phone is locked or you\'re in another app.'}</p><div class="btns">${restOn() ? '<button class="main" data-a="restTry">Try it</button><button class="text" data-a="restOff">Turn off</button>' : '<button class="main" data-a="restOn">Turn on</button>'}</div></div>`;
@@ -850,7 +846,7 @@ document.addEventListener('input', e => { if (e.target.id === 'qa') { if (!e.tar
 document.addEventListener('change', e => { if (e.target.dataset.cmp) { cmp[+e.target.dataset.cmp] = e.target.value; render(); return; } if (e.target.id === 'lift') { lift = e.target.value; render(); } });
 document.addEventListener('gesturestart', e => e.preventDefault()); // no pinch zoom on iPhone
 let shown = today();
-document.addEventListener('visibilitychange', () => { restCard(document.hidden); if (document.hidden) return; if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; restClear(); if (shown !== today()) { shown = today(); bg(); } sync(); loadCal(); keepBackup(); });
 
 if (!S.v3) { S.v3 = 1; const m = S.habits.find(h => h.id === 'move'); if (m && !Object.keys(m.days).length) S.habits.splice(S.habits.indexOf(m), 1); } // once: training covers this starter habit if it was never used
 tidy(); save(); const from = location.hash.slice(1); if (['week', 'ahead', 'gym'].includes(from)) { history.replaceState(null, '', location.pathname); go(from); } else render(); sync(); loadCal();
