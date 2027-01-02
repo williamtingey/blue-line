@@ -106,7 +106,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     const url = new URL(req.url);
     const route = req.method + ' ' + url.pathname;
-    if (!['GET /runs', 'GET /recovery', 'POST /coach', 'POST /food', 'GET /morning', 'POST /morning', 'GET /calendar', 'POST /calendar', 'GET /backup', 'POST /backup'].includes(route)) return send({ error: 'Blue Line Garmin sync is running. Paste this address into the app.' }, url.pathname === '/' ? 200 : 404);
+    if (!['GET /runs', 'GET /recovery', 'POST /coach', 'POST /food', 'GET /morning', 'POST /morning', 'GET /calendar', 'POST /calendar', 'GET /backup', 'POST /backup', 'POST /rest'].includes(route)) return send({ error: 'Blue Line Garmin sync is running. Paste this address into the app.' }, url.pathname === '/' ? 200 : 404);
     if (!env.GARMIN_API_KEY || !env.SYNC_CODE || env.SYNC_CODE.trim().length < 20) return send({ error: 'Add the GARMIN_API_KEY and SYNC_CODE secrets in Cloudflare.' }, 503);
     if (!await same((req.headers.get('Authorization') || '').replace(/^Bearer /, ''), env.SYNC_CODE.trim())) return send({ error: 'The sync code doesn\'t match the one in Cloudflare.' }, 401);
     const fail = e => { if (Array.isArray(e)) return send({ error: e[1] }, e[0]); console.log('Error', String(e)); return send({ error: 'Could not reach Garmin. Try again later.' }, 502); };
@@ -121,9 +121,9 @@ export default {
       if (!body || typeof body !== 'object') return send({ error: 'Bad request' }, 400);
       try { return send(await (route === 'POST /food' ? food : coach)(env, body)); } catch (e) { return fail(e); }
     }
-    if (['/morning', '/calendar', '/backup'].includes(url.pathname)) {
+    if (['/morning', '/calendar', '/backup', '/rest'].includes(url.pathname)) {
       if (!env.MORNING) return send({ error: 'Storage isn\'t set up in Cloudflare yet.' }, 503);
-      const store = env.MORNING.get(env.MORNING.idFromName('me'));
+      const store = env.MORNING.get(env.MORNING.idFromName(url.pathname === '/rest' ? 'rest' : 'me'));
       if (url.pathname === '/backup') { try { const r = await store.fetch('https://x' + url.pathname + url.search, { method: req.method, body: req.method === 'POST' ? await req.arrayBuffer() : undefined }); return new Response(r.body, { status: r.status, headers: { ...head, 'Content-Type': r.headers.get('Content-Type') || 'application/json' } }); } catch (e) { console.log('Backup failed', String(e)); return send({ error: 'The backup didn\'t work. Try again.' }, 502); } }
       const raw = req.method === 'POST' ? await req.text() : undefined; if (raw !== undefined) { try { if (raw.length > 30000 || typeof JSON.parse(raw) !== 'object' || !JSON.parse(raw)) throw 0; } catch { return send({ error: 'Bad request' }, 400); } }
       try { const r = await store.fetch('https://x' + url.pathname + url.search, { method: req.method, body: raw }); return send(await r.json(), r.status); } catch (e) { console.log('Storage failed', String(e)); return send({ error: 'That didn\'t work. Try again.' }, 502); }

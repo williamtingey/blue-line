@@ -59,8 +59,14 @@ function beep() {
   if (!audio) return;
   for (let i = 0; i < 3; i++) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.25; o.frequency.value = 880; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.2); }
 }
+// What comes after this rest, for the notification.
+function nextSet() {
+  const a = A(); if (!a) return ''; const from = Math.max(0, a.ex.findLastIndex?.(x => x.sets.some(s => s.done)) ?? 0), order = [...a.ex.slice(from), ...a.ex.slice(0, from)];
+  for (const x of order) { const i = x.sets.findIndex(s => !s.done); if (i < 0) continue; const s = x.sets[i], p = prevFor(x, i), k = s.k !== '' ? num(s.k) : p?.[0], r = s.r !== '' ? num(s.r) : p?.[1]; return `Next: ${x.n.replace(/ \(.*/, '')}, set ${i + 1}${r ? `, ${k ? `${fmt2(k)} kg x ` : ''}${r}${k ? '' : ' reps'}` : ''}`; }
+  return 'That was your last set.';
+}
 function dock() {
-  const d = $('#dock'), a = A(); if (!d) return;
+  const d = $('#dock'), a = A(); if (!d) return; restWatch();
   if (!a || a.mode !== 'live') { d.innerHTML = ''; d.hidden = true; document.body.classList.remove('docked'); return; }
   const left = a.restEnd ? Math.ceil((a.restEnd - Date.now()) / 1000) : 0, kind = left > 0 ? 'rest' : tab === 'gym' ? '' : 'bar';
   if (a.restEnd && left <= 0) { if (left > -3) { beep(); toast('Rest over'); } delete a.restEnd; save(); }
@@ -121,6 +127,7 @@ function logView() {
         return `<div class="sr ${s.done ? 'done' : ''}" data-set="${j}"><button class="sn t${s.t}" data-a="setMenu" aria-label="Set ${lab} options">${lab}</button><span class="num mute">${p ? (p[0] ? `${fmt(p[0])} x ${p[1]}` : `${p[1]} reps`) : 'None'}</span>${plan ? '' : `<input id="k${x.id}-${j}" data-f="k" inputmode="decimal" autocomplete="off" value="${esc(s.k)}" placeholder="${p ? fmt(p[0]) : ''}" aria-label="${help ? 'Assistance' : 'Weight'}, set ${lab}"><input id="r${x.id}-${j}" data-f="r" inputmode="numeric" autocomplete="off" value="${esc(s.r)}" placeholder="${p ? p[1] : ''}" aria-label="Reps, set ${lab}"><button class="tick" data-a="tick" aria-pressed="${!!s.done}" aria-label="Set ${lab} done"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>`}</div>${s.pr ? `<p class="pr">${s.pr}</p>` : ''}`; }).join('')}</div>
       <button class="wide" data-a="addSet">Add set</button></section>`;
   }).join('');
+  if (live && a.ex.length && G.url && canPush() && !restOn() && G.restOn !== 0) h += `<div class="card"><p>Get a buzz when your rest ends, even with your phone locked.</p><div class="btns"><button class="main" data-a="restOn">Turn on</button><button class="text" data-a="restOff">No thanks</button></div></div>`;
   if (!a.ex.length) h += `<p class="mute" style="margin:0 6px 16px">Add your first exercise to get going.</p>`;
   h += `<button class="wide main" data-a="addEx">Add exercise</button>`;
   if (!plan) h += `<label class="f">Workout note<input id="wnote" value="${esc(a.note)}" maxlength="300"></label>`;

@@ -57,7 +57,10 @@
     // Upper body first: push and pull take turns. Legs once a week at most, on a day without a run and not just before the long one.
     const legs = last.Legs && plus(last.Legs, 6) <= w.day && last.Legs < plus(w.day, -w.dow) && !(w.runKm > 0) && !(w.longLeft && w.dow >= 4) && w.yesterday < 10 && w.goal >= 3 && !w.race;
     const upper = ['Push', 'Pull'].filter(g => last[g]).sort((a, b) => last[a] < last[b] ? -1 : 1)[0], next = legs ? 'Legs' : upper;
-    if (!next) return { title: 'Gym', lifts: [] };
+    return lift(next, w);
+  }
+  function lift(next, w) { // one gym session, with the weights from last time
+    if (!next) return { title: 'Gym', lifts: [], light: w.level === 'ok' };
     const prev = w.history.find(h => h.group === next && h.ex && Object.keys(h.ex).length);
     return { title: next === 'Legs' ? 'Leg day' : next + ' day', group: next, date: prev?.date, light: w.level === 'ok', lifts: prev ? Object.entries(prev.ex).filter(([n]) => group(n)).slice(0, 5).map(([n, s]) => ({ name: n, best: /assisted/i.test(n) ? `${s[1]} reps, ${s[0]} kg help` : s[0] ? `${s[0]} kg x ${s[1]}` : `${s[1]} reps` })) : [] };
   }
@@ -138,6 +141,15 @@
     if (t < 480) return `${name}, so train this morning.`;
     return `${name}, so it's tight tonight. Fit it in earlier if you can, or leave it for tomorrow.`;
   }
+  // A day in a week they've arranged themselves. f.run: [km, 1 for the long run]. Bad sleep still eases it off.
+  function ownRun(f, level, ran, paces) {
+    const easy = easyPace(paces), pace = easy ? `around ${clock(easy)} /km or slower` : 'at a pace where you can chat', [km, long] = f.run || [0];
+    if (ran) return { title: 'Today\'s run is done', text: 'Eat, drink and take it easy for the rest of the day.', km: 0 };
+    if (!km) return { title: f.gym ? 'No run today' : 'Rest day', text: 'Nothing planned. Enjoy it.', km: 0 };
+    if (level === 'tired') return { title: 'Rest today', text: `You planned ${km} km. Move it to another day if you still want to fit it in.`, km: 0 };
+    const now = level === 'ok' ? half(long ? km * 0.75 : Math.min(5, km)) : km;
+    return { title: `${long ? 'Long' : 'Easy'} run, ${now} km`, text: level === 'ok' ? `Keep it gentle, ${pace}.` : `Go ${pace}.`, km: now };
+  }
   // Everything for one day's call. Shared by the app and the morning message, so they always agree.
   // x: { day, rec, runs: [{ date, v, sec }], runGoal, plan: { monday: [km, long] }, gymGoal (null for none), gym: [{ date, group, ex, n }] newest first, events }
   function day(x) {
@@ -145,12 +157,13 @@
     const ready = readiness(x.rec, t), longDone = !!pl?.[1] && Math.max(0, ...x.runs.filter(inWk).map(l => l.v)) >= pl[1];
     const paces = x.runs.filter(l => l.sec && l.v >= 3).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10).map(l => l.sec / l.v);
     const race = pl?.[1] >= 42, move = race ? { to: 6 } : longDayFor(x.events, mon); // the marathon is on a Sunday
-    const s = session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, runs: x.runDays || 0, easyDone: new Set(x.runs.filter(l => inWk(l) && !(pl?.[1] && l.v >= pl[1])).map(l => l.date)).size, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
+    const own = x.fix?.[mon], f = own?.[t] || {}; // a week they've arranged themselves
+    const s = own ? ownRun(f, ready.level, km(t) > 0, paces) : session(ready.level, { goal: pl?.[0] || x.runGoal, done: sum(x.runs.filter(inWk).map(l => l.v)), long: pl?.[1] || 0, longDone, dow: dow(t), longDow: move.to, runs: x.runDays || 0, easyDone: new Set(x.runs.filter(l => inWk(l) && !(pl?.[1] && l.v >= pl[1])).map(l => l.date)).size, ranToday: km(t) > 0, yesterday: km(plus(t, -1)), paces });
     if (race && /^Long/.test(s.title)) s.text = 'Race day. Start slower than feels right and enjoy it.';
-    if (!race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
+    if (!own && !race && move.to !== 5 && pl?.[1] && !longDone && (move.to === 6 && dow(t) === 5 || dow(t) === move.to && /^Long/.test(s.title))) s.text += ` ${move.why}`;
     if (s.km && away(x.events, t)) s.text += ' You\'re away, so it\'s optional.';
     const busy = new Set([...x.runs, ...x.gym].filter(inWk).map(l => l.date)).size;
-    const g = x.gymGoal == null || (race && dow(t) >= 2) ? null : gym({ busy, race, // no gym in the days before the marathon
+    const g = own ? (f.gym && ready.level !== 'tired' && !x.gym.some(w => w.date === t) ? lift(f.gym === 'Gym' ? null : f.gym, { level: ready.level, history: x.gym }) : null) : x.gymGoal == null || (race && dow(t) >= 2) ? null : gym({ busy, race, // no gym in the days before the marathon
       longDow: pl?.[1] ? move.to : 5, day: t, dow: dow(t), done: sum(x.gym.filter(inWk).map(w => w.n || 1)), goal: x.gymGoal, doneToday: x.gym.some(w => w.date === t), level: ready.level, runKm: s.km || km(t), isLong: /^Long/.test(s.title), longLeft: !!pl?.[1] && !longDone, yesterday: km(plus(t, -1)), history: x.gym });
     s.pace = easyPace(paces); s.race = race && /^Long/.test(s.title);
     return { ready, s, gym: g };

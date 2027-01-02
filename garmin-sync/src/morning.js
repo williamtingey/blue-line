@@ -16,7 +16,7 @@ export function nextSunday(now, tz, sent) { let d = local(now, tz).date; for (le
 function inputs(me, day, rec, runs, events) {
   const p = me.plan || {}, hide = new Set(p.hidden || []), fresh = (runs || []).filter(r => !hide.has(r.id)).map(r => ({ gid: r.id, date: r.date, v: r.km, sec: r.sec }));
   const extra = (p.runs || []).filter(l => !fresh.some(f => f.gid === l.gid || (f.date === l.date && Math.abs(f.v - l.v) <= Math.max(0.5, f.v * 0.1))));
-  return { day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, runDays: p.runDays || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], events };
+  return { day, rec, runs: [...fresh, ...extra], runGoal: p.runGoal || 0, runDays: p.runDays || 0, plan: p.weeks, gymGoal: p.gymGoal, gym: p.gym || [], fix: p.fix, events };
 }
 export function composeWeek(me, day, rec, runs, events) { // Sunday evening
   const w = Coach.ahead(inputs(me, day, rec, runs, events)), n = d => new Date(d + 'T00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' }), seen = new Set(), on = [];
@@ -47,6 +47,7 @@ const clean = p => { // keep only what the message needs
     runs: list(p?.runs, 80).filter(r => day(r?.date)).map(r => ({ gid: r.gid ? String(r.gid).slice(0, 30) : undefined, date: r.date, v: n(r.v), sec: Number(r.sec) || 0 })), hidden: list(p?.hidden, 200).map(x => String(x).slice(0, 30)),
     todos: list(p?.todos, 30).filter(x => x && typeof x.t === 'string').map(x => ({ t: x.t.slice(0, 80), d: day(x.d) ? x.d : null })),
     events: list(p?.events, 60).filter(x => x && typeof x.t === 'string' && day(x.d) && day(x.ed) && (x.all || (/^\d\d:\d\d$/.test(x.s) && /^\d\d:\d\d$/.test(x.e)))).map(x => ({ t: x.t.slice(0, 80), d: x.d, ed: x.ed, ...(x.all ? { all: 1 } : { s: x.s, e: x.e }) })),
+    fix: Object.fromEntries(Object.entries(p?.fix || {}).filter(([m, w]) => day(m) && w && typeof w === 'object').slice(0, 12).map(([m, w]) => [m, Object.fromEntries(Object.entries(w).filter(([d, f]) => day(d) && f).slice(0, 7).map(([d, f]) => [d, { ...(Array.isArray(f.run) && n(f.run[0]) ? { run: [n(f.run[0]), f.run[1] ? 1 : 0] } : {}), ...(['Push', 'Pull', 'Legs', 'Gym'].includes(f.gym) ? { gym: f.gym } : {}) }]))])),
     gym: list(p?.gym, 60).filter(g => day(g?.date)).map(g => ({ date: g.date, group: ['Push', 'Pull', 'Legs'].includes(g.group) ? g.group : null, n: n(g.n) || 1 })) };
 };
 export const makeMorning = ({ recovery, runs }) => class Morning {
@@ -54,6 +55,8 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
   async keys() { let k = await this.db.get('keys'); if (!k) { k = await newKeys(); await this.db.put('keys', k); } return k; }
   async fetch(req) {
     const u = new URL(req.url); try { if (u.pathname === '/backup') return await this.backup(req, u.searchParams); if (u.pathname === '/calendar') return await this.calendar(req, u.searchParams); } catch (e) { if (Array.isArray(e)) return Response.json({ error: e[1] }, { status: e[0] }); throw e; }
+    if (u.pathname === '/keys') return Response.json(await this.keys()); // only reachable from the rest timer below, never from outside
+    if (u.pathname === '/rest') return this.rest(await req.json());
     if (req.method === 'GET') { const me = await this.db.get('me'); return Response.json({ key: (await this.keys()).pub, on: !!me }); }
     const b = await req.json(), me = await this.db.get('me'), bad = t => Response.json({ error: t }, { status: 400 });
     if (b.off) { if (!me || !b.endpoint || me.sub.endpoint === b.endpoint) { await this.db.delete('me'); await this.db.deleteAlarm(); } return Response.json({ on: false }); }
@@ -112,7 +115,24 @@ export const makeMorning = ({ recovery, runs }) => class Morning {
     if (week) return { day, msg: composeWeek(me, day, a.value?.days, b.value?.runs, ev) };
     return { day, ...compose(me, day, a.value?.days, b.value?.runs, ev, local(Date.now(), me.tz).time) };
   }
+  // Rest timer: one message when the rest is over, for when the phone is locked. Lives in its own store, so it never touches the morning alarm.
+  async rest(b) {
+    const had = await this.db.get('rest'), id = Number(b.id) || 0;
+    if (b.off) { if (had && had.id <= id) { await this.db.delete('rest'); await this.db.deleteAlarm(); } return Response.json({ on: false }); }
+    const secs = Number(b.secs); if (!goodSub(b.sub) || !(secs >= 1 && secs <= 1200) || !id) return Response.json({ error: 'Bad request' }, { status: 400 });
+    if (had && had.id > id) return Response.json({ on: true }); // an older request that arrived late
+    await this.db.put('rest', { id, sub: { endpoint: b.sub.endpoint, keys: { p256dh: b.sub.keys.p256dh, auth: b.sub.keys.auth } }, body: String(b.body || '').slice(0, 120) });
+    await this.db.setAlarm(Date.now() + secs * 1000 - 800); // a touch early, to cover delivery
+    return Response.json({ on: true });
+  }
   async alarm() {
+    const r = await this.db.get('rest');
+    if (r) {
+      await this.db.delete('rest'); // once only: a late buzz is worse than none
+      const k = await this.db.get('keys') || await (await this.env.MORNING.get(this.env.MORNING.idFromName('me')).fetch('https://x/keys')).json(); await this.db.put('keys', k);
+      try { await push(r.sub, k, this.env.ALLOWED_ORIGIN, { title: 'Rest over', body: r.body || 'Time for your next set.', tag: 'rest', tab: 'gym' }, 60); } catch (e) { console.log('Rest push failed', String(e)); }
+      return;
+    }
     const me = await this.db.get('me'); if (!me) return;
     const week = await this.db.get('kind') === 'week', mark = week ? 'sentWeek' : 'sent', tries = await this.db.get('tries') || 0, { day, level, msg } = await this.make(me, week);
     const later = async () => { await this.db.put('tries', tries + 1); await this.db.setAlarm(Date.now() + WAIT); };

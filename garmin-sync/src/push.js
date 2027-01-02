@@ -27,11 +27,11 @@ async function seal(sub, text) {
   return join(salt, new Uint8Array([0, 0, 16, 0, 65]), mine, body);
 }
 // Returns the push service's status: 201 is sent, 404 or 410 means the phone turned it off.
-export async function push(sub, keys, contact, msg) {
+export async function push(sub, keys, contact, msg, ttl = 14400) {
   const part = o => b64(enc.encode(JSON.stringify(o))), head = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(sub.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: contact });
   const k = await crypto.subtle.importKey('jwk', keys.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const jwt = head + '.' + b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, enc.encode(head)));
-  const r = await fetch(sub.endpoint, { method: 'POST', headers: { Authorization: `vapid t=${jwt}, k=${keys.pub}`, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '14400', Urgency: 'high' }, body: await seal(sub, JSON.stringify(msg)) });
+  const r = await fetch(sub.endpoint, { method: 'POST', headers: { Authorization: `vapid t=${jwt}, k=${keys.pub}`, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: 'high' }, body: await seal(sub, JSON.stringify(msg)) });
   if (!r.ok) console.log('Push refused', r.status, (await r.text()).slice(0, 200));
   return r.status;
 }
