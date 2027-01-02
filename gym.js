@@ -120,7 +120,7 @@ function logView() {
     <input class="title" id="wname" value="${esc(a.name)}" maxlength="60" aria-label="${plan ? 'Routine' : 'Workout'} name">`;
   h += a.ex.map((x, i) => {
     const help = assisted(x.n), tip = live ? nudge(x.n) : '', linked = x.link || a.ex[i - 1]?.link; let num = 0;
-    return `<section class="card lift ${linked ? 'linked' : ''}" data-ex="${i}">${linked ? `<p class="mute" style="font-weight:600">Superset</p>` : ''}<div class="row"><button class="name" data-a="exHist">${esc(x.n)}</button><button class="icon" data-a="exMenu" aria-label="Options for ${esc(x.n)}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12v.1M12 12v.1M19 12v.1" stroke-width="3.6"/></svg></button></div>
+    return `<section class="card lift ${linked ? 'linked' : ''}" data-ex="${i}">${linked ? `<p class="mute" style="font-weight:600">Superset</p>` : ''}<div class="row"><button class="name" data-a="exHist">${esc(x.n)}</button>${a.ex.length > 1 ? `<button class="icon ogrip" data-a="exMenu" aria-label="Drag to move ${esc(x.n)}, or tap for options">${icon('grip')}</button>` : ''}<button class="icon" data-a="exMenu" aria-label="Options for ${esc(x.n)}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12v.1M12 12v.1M19 12v.1" stroke-width="3.6"/></svg></button></div>
       ${x.note ? `<p class="mute" style="margin-bottom:6px;overflow-wrap:anywhere">${esc(x.note)}</p>` : ''}${tip ? `<p class="tip">${tip}</p>` : ''}
       <div class="sets ${plan ? 'plan' : ''}" role="group" aria-label="Sets for ${esc(x.n)}"><div class="sh"><span>Set</span><span>Last time</span>${plan ? '' : `<span>${help ? 'kg help' : 'kg'}</span><span>Reps</span><span></span>`}</div>
       ${x.sets.map((s, j) => { const p = prevFor(x, j), lab = s.t || ++num; if (s.t && s.t !== 'W') num++;
@@ -223,7 +223,7 @@ const gymActs = {
   past: b => showPast(S.workouts.find(w => w.key === b.dataset.k)),
   pt: ptReview, ptAsk: () => { tab = 'coach'; render(); scrollTo(0, 0); $('#ask')?.focus(); },
   finish, exHist: b => exHistory(exAt(b).n),
-  addSet: b => { const x = exAt(b), l = x.sets[x.sets.length - 1]; x.sets.push(newSet(l?.t === 'W' ? 'W' : '')); commit(); },
+  addSet: b => { const x = exAt(b), l = x.sets[x.sets.length - 1]; const n = newSet(l?.t === 'W' ? 'W' : ''); if (l && l.t === n.t && A().mode !== 'routine') n.k = l.k; x.sets.push(n); commit(); },
   addEx: () => pickExercise('Add exercise', n => { A().ex.push(newEx(n)); commit(); scrollTo({ top: document.body.scrollHeight }); }),
   tick: b => {
     const a = A(), x = exAt(b), i = +b.closest('[data-set]').dataset.set, s = x.sets[i];
@@ -245,7 +245,7 @@ const gymActs = {
     menu('Set type', [['Normal set', type('')], ['Warm-up', type('W')], ['Drop set', type('D')], ['To failure', type('F')], ['Remove set', () => { x.sets.splice(i, 1); if (!x.sets.length) x.sets.push(newSet()); commit(); }, 1]]);
   },
   exMenu: b => {
-    const a = A(), x = exAt(b), i = a.ex.indexOf(x), move = d => () => { a.ex.splice(i, 1); a.ex.splice(i + d, 0, x); commit(); };
+    const a = A(), x = exAt(b), i = a.ex.indexOf(x), move = d => () => moveEx(i, d);
     menu(x.n, [
       ['Rest time: ' + (x.rest ? mmss(x.rest) : 'off'), () => form('Rest between sets', [{ n: 's', label: 'Seconds. 0 turns it off', type: 'number', step: 1, min: 0, max: 900, v: x.rest }], o => { x.rest = +o.s; (S.rest ??= {})[x.n] = x.rest; commit(); })],
       [x.note ? 'Edit note' : 'Add note', () => form('Note', [{ n: 't', label: x.n, v: x.note, opt: 1 }], o => { x.note = o.t.trim(); commit(); })],
@@ -267,7 +267,9 @@ const fmt2 = n => String(Math.round(n * 100) / 100);
 document.addEventListener('input', e => {
   const t = e.target, a = S?.active; if (!a) return;
   if (t.id === 'wname') a.name = t.value; else if (t.id === 'wnote') a.note = t.value;
-  else if (t.dataset.f) { const s = exAt(t).sets[+t.closest('[data-set]').dataset.set]; s[t.dataset.f] = t.value; if (s.done && !num(s.r)) { s.done = 0; t.closest('.sr').classList.remove('done'); } } else return;
+  else if (t.dataset.f) { const x = exAt(t), i = +t.closest('[data-set]').dataset.set, s = x.sets[i]; s[t.dataset.f] = t.value;
+    if (t.dataset.f === 'k') x.sets.forEach((o, j) => { if (j > i && !o.done && o.t === s.t) { o.k = t.value; const q = document.getElementById(`k${x.id}-${j}`); if (q) q.value = t.value; } }); // the sets still to do follow, warm-ups apart
+    if (s.done && !num(s.r)) { s.done = 0; t.closest('.sr').classList.remove('done'); } } else return;
   save();
 });
 document.addEventListener('focusin', e => { if (e.target.dataset?.f) e.target.select(); });

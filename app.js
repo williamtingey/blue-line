@@ -705,7 +705,7 @@ function line(p, unit) {
     <text x="301" y="${Y(hi) + 4}">${fmt(hi)}</text>${hi > lo ? `<text x="301" y="${Y(lo) + 4}">${fmt(lo)}</text>` : ''}<text x="0" y="128">${a.slice(0, 7)}</text><text x="294" y="128" text-anchor="end">${p[p.length - 1][0].slice(0, 7)}</text></svg>`;
 }
 // redraw after something in the background, but never under someone's typing
-function bg() { if (!drag && !$('#sheet').open && !(tab === 'gym' && S.active && /INPUT/.test(document.activeElement?.tagName))) render(); }
+function bg() { if (!drag && !ord && !$('#sheet').open && !(tab === 'gym' && S.active && /INPUT/.test(document.activeElement?.tagName))) render(); }
 const keep = ['ask', 'ate', 'qa'];
 function render() {
   const old = keep.map(id => { const e = document.getElementById(id); return e && { id, v: e.value, f: document.activeElement === e }; }).filter(Boolean);

@@ -121,3 +121,5 @@ details summary{cursor:pointer;padding:14px 0 6px;color:var(--line);font-weight:
 button,.it{transition:transform .14s,background .15s}button:active:not(.grip){transform:scale(.97)}
 .xw{position:sticky;top:0;height:0;z-index:4}.xw button{position:absolute;right:-10px;top:-12px;width:44px;height:44px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:#fff;color:#17172b;box-shadow:0 1px 6px #17172b2e}.xw svg{width:20px;height:20px;stroke-width:2.8}
 #sheet{overscroll-behavior:contain}#sheet>h3,#sheet>form>h3{padding-right:44px;overflow-wrap:anywhere}#sheet .fh>p:first-of-type,#sheet .fh h2{margin-right:34px}
+.xw:before{content:"";position:absolute;left:50%;top:-16px;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:#17172b4d;pointer-events:none}#sheet:has(.fh.run) .xw:before{background:#fff9}
+.ogrip{touch-action:none;cursor:grab;color:#8a95a0;width:42px}.ogrip svg{width:24px;height:24px;stroke-width:3.4}.lift{transition:transform .2s cubic-bezier(.22,.8,.26,1)}.lift.lift1{position:relative;transition:none}.mini>:not(.row){display:none}.lift.mini{padding-bottom:16px;-webkit-user-select:none;user-select:none}
